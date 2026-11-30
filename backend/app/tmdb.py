@@ -4,22 +4,45 @@ This is the ONLY module that talks to TMDB (CLAUDE.md hard rule 2). Everything
 else in the backend goes through here, and tests mock this module rather than
 reaching the network.
 
-This first version covers just the discover query that finds candidate films for
-a deck. Lazy film-detail fetch, rate limiting, and the SPEC section 9 error
-handling each arrive in their own later commit.
+It exposes the discover query (candidate films for a deck) and the lazy film
+detail fetch (runtime + keywords). Every request passes through one seam, _get,
+which paces requests under TMDB's rate limit and maps failures to the two
+exceptions below so the rest of the app never sees a raw network error.
 """
 
 from __future__ import annotations
 
+import time
 from datetime import date
 
 import httpx
 
 from .config import settings
 
-# Per-request timeout. TMDB allows 40 requests / 10 seconds; the pacing that
-# respects that limit is added in a later commit, not here.
+# Per-request timeout for a single TMDB call.
 _TIMEOUT = httpx.Timeout(10.0)
+
+# TMDB allows 40 requests / 10 seconds. 10 / 40 = 0.25s, so leaving at least a
+# quarter-second between requests keeps us safely under the limit without any
+# concurrency (SPEC 5 says serialise requests rather than fire them in parallel).
+_MIN_SECONDS_BETWEEN_REQUESTS = 0.25
+
+# SPEC 9: on a 429 (rate limited) we wait this long and retry exactly once.
+_RATE_LIMIT_RETRY_DELAY = 2.0
+
+
+class TMDBUnavailable(Exception):
+    """TMDB failed in a way that is not our fault: a server error (5xx), a
+    timeout, a network error, or a 429 that persisted after one retry.
+
+    Routers translate this into an HTTP 502 so our own code never returns a 500
+    for a TMDB outage (SPEC 9: "502, never a 500 from our code")."""
+
+
+class TMDBNotFound(Exception):
+    """TMDB has no resource at the requested path (404). This is NOT a failure on
+    our side -- e.g. a detail fetch for a film TMDB does not have. The router
+    turns it into a 404 and must not cache the negative result (SPEC 9)."""
 
 
 class TMDBClient:
@@ -40,18 +63,61 @@ class TMDBClient:
             "Authorization": f"Bearer {token}",
             "accept": "application/json",
         }
+        # monotonic timestamp of the last request, used to pace the next one.
+        # Starts at 0.0 so the very first request never waits.
+        self._last_request_at = 0.0
+
+    def _pace(self) -> None:
+        """Sleep just long enough that successive requests stay under the rate
+        limit. Called immediately before every request."""
+        elapsed = time.monotonic() - self._last_request_at
+        if elapsed < _MIN_SECONDS_BETWEEN_REQUESTS:
+            time.sleep(_MIN_SECONDS_BETWEEN_REQUESTS - elapsed)
+        self._last_request_at = time.monotonic()
 
     def _get(self, path: str, params: dict[str, object]) -> dict:
         """Make one GET request and return the parsed JSON body.
 
-        Deliberately tiny: this is the single seam through which every TMDB call
-        passes, so the retry and error mapping of SPEC section 9 can be added
-        here once, later, and apply to all callers.
+        This is the single seam every TMDB call passes through, so all of the
+        SPEC 9 behaviour lives here once: rate-limit pacing, one retry on a 429,
+        and mapping every failure mode to TMDBUnavailable / TMDBNotFound.
         """
         url = f"{self._base_url}{path}"
-        response = httpx.get(url, headers=self._headers, params=params, timeout=_TIMEOUT)
-        response.raise_for_status()  # interim; replaced by SPEC 9 handling later
-        return response.json()
+
+        # At most two attempts: the original, plus one retry after a 429.
+        for attempt in (1, 2):
+            self._pace()
+            try:
+                response = httpx.get(
+                    url, headers=self._headers, params=params, timeout=_TIMEOUT
+                )
+            except httpx.TimeoutException as exc:
+                raise TMDBUnavailable(f"TMDB timed out for {path}") from exc
+            except httpx.RequestError as exc:
+                # DNS failure, connection refused, etc. -- a transport problem.
+                raise TMDBUnavailable(f"Could not reach TMDB for {path}") from exc
+
+            if response.status_code == 429 and attempt == 1:
+                # Rate limited: wait and retry exactly once (SPEC 9).
+                time.sleep(_RATE_LIMIT_RETRY_DELAY)
+                continue
+            if response.status_code == 429:
+                raise TMDBUnavailable("TMDB is rate limiting us (429 after retry)")
+            if response.status_code == 404:
+                raise TMDBNotFound(f"TMDB has no resource at {path}")
+            if response.status_code >= 500:
+                raise TMDBUnavailable(
+                    f"TMDB server error {response.status_code} for {path}"
+                )
+
+            # Any other non-2xx here would be our bug (bad params, bad token), so
+            # let it raise loudly rather than hide it.
+            response.raise_for_status()
+            return response.json()
+
+        # Unreachable: the loop either returns or raises on every path. Kept as a
+        # safety net so a future edit to the loop can't silently fall through.
+        raise TMDBUnavailable(f"TMDB request to {path} failed after retry")
 
     def discover(
         self,
