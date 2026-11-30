@@ -10,7 +10,7 @@ people swipe right on becomes a match, and that is what they watch.
 
 ## Stack
 
-- Backend: Python 3.12, FastAPI, SQLAlchemy 2.x, Alembic, pytest, httpx
+- Backend: Python 3.13, FastAPI, SQLAlchemy 2.x, Alembic, pytest, httpx
 - Database: PostgreSQL 16, run locally via Docker Compose
 - Frontend: Next.js (App Router, TypeScript), Tailwind CSS, `motion` for swipe gestures
 - External APIs: TMDB only. Groq is added later at M7 and must not appear before then.
@@ -64,12 +64,28 @@ people swipe right on becomes a match, and that is what they watch.
 6. Full type hints on all Python. TypeScript strict mode on the frontend.
 7. Schema changes go through Alembic migrations. Do not call
    `Base.metadata.create_all` anywhere outside test fixtures.
-8. One milestone per commit. Do not begin a milestone until the previous one's
-   tests pass.
+8. Commit in small, single-purpose steps, not one commit per milestone. Each
+   commit does one reviewable thing, and its message says what changed and why.
+   A milestone is therefore several commits, not one. Work-in-progress and
+   fix-up commits are expected: the history should reflect how the work actually
+   happened, and a flawless, all-green graph is neither a goal nor to be
+   manufactured.
 
 ## Working agreement
 
-- Plan before writing code, then stop and wait for approval of the plan.
+This project is AI-assisted but human-directed and human-reviewed. The point of
+the process below is a codebase the author understands line by line, not code that merely passes its tests.
+
+- Plan before writing non-trivial code, then stop and wait for approval of the
+  plan. Small, obvious changes may skip the plan.
+- Work in small, single-purpose steps. Nothing is committed until the author has
+  read the diff and approves it. The assistant does not commit on its own.
+- Write code to be read. Small functions, honest names, and comments that
+  explain intent and the non-obvious "why" rather than restating the "what".
+  No bloat and no cleverness that costs a reader time.
+- Build the backend first: get it working and verified locally through tests,
+  the CLI, and curl before any frontend work begins. Then build the UI and wire
+  it to the backend. Then test the whole flow through the browser. In that order.
 - When SPEC.md is silent or ambiguous, stop and ask. Do not guess, and do not
   invent behaviour the spec does not state. A wrong guess that passes its own
   tests is the worst outcome available.
