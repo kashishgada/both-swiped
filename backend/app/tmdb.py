@@ -86,3 +86,27 @@ class TMDBClient:
             "page": page,
         }
         return self._get("/discover/movie", params)
+
+    def detail(self, tmdb_id: int) -> dict:
+        """Fetch one film's detail: runtime and keywords in a SINGLE request.
+
+        SPEC section 5: use append_to_response=keywords so runtime and keywords
+        come back together. Do NOT call /movie/{id} and /movie/{id}/keywords
+        separately. This is called lazily -- one film at a time, when the
+        frontend asks for it -- never for the whole 60-film deck at once.
+        """
+        data = self._get(f"/movie/{tmdb_id}", {"append_to_response": "keywords"})
+
+        # TMDB nests the keyword list two levels deep in this reply:
+        #   data["keywords"]["keywords"] -> [{"id": 9663, "name": "sequel"}, ...]
+        # We want a flat list of just the names, e.g. ["sequel", "heist"].
+        #
+        keyword_names: list[str] = [k["name"] for k in data["keywords"]["keywords"]]
+
+        # Return a small, clean dict -- only the fields the rest of the app needs,
+        # not TMDB's giant raw response. runtime can be null for some films.
+        return {
+            "tmdb_id": data["id"],
+            "runtime": data.get("runtime"),
+            "keywords": keyword_names,
+        }
