@@ -20,6 +20,7 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     Date,
     DateTime,
@@ -50,7 +51,12 @@ class Session(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     # The languages + genres chosen when the session was created, stored whole.
-    filters_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    # JSONB on Postgres (the real database); plain JSON on other dialects such as
+    # the in-memory SQLite the model tests use, so the suite needs no Postgres to
+    # run. On Postgres this still produces exactly JSONB, matching the migration.
+    filters_json: Mapped[dict] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), nullable=False
+    )
 
 
 class SessionUser(Base):
