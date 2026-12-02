@@ -1,0 +1,71 @@
+"""Pure genre scoring and deterministic deck ranking (SPEC section 6).
+
+No database, no TMDB, no I/O of any kind. You hand it candidate films plus the
+user's selected genres; it hands back those films ranked and truncated to the
+deck size. Keeping this module pure is deliberate: it lets the SPEC 6 worked
+example be tested as plain input -> output assertions, with nothing mocked.
+
+The impure parts -- fetching candidates from TMDB, upserting them, writing the
+frozen deck -- live in the deck builder that calls this.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+# SPEC 6 step 6: a deck holds at most 60 films, written to session_deck at
+# positions 0..59. Named here because both this module and the builder need it.
+DECK_SIZE = 60
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """The only fields ranking needs from a pooled discover result.
+
+    Frozen because a candidate is a value, not something ranking should mutate.
+    tmdb_id identifies the film (and is the final tiebreak), genre_ids drives the
+    match score, and vote_average breaks ties between equally-matched films.
+    """
+
+    tmdb_id: int
+    genre_ids: tuple[int, ...]
+    vote_average: float
+
+
+def matched_genre_count(
+    genre_ids: Iterable[int], selected_genre_ids: Iterable[int]
+) -> int:
+    """How many of the user's selected genres this film has (SPEC 6 step 4).
+
+    This plain count of the overlap IS the whole of the "scoring" in M3 -- there
+    is deliberately no weighting (SPEC 1 puts personalized scoring out of scope).
+    A film with none of the selected genres scores 0 and sorts last.
+    """
+    selected = set(selected_genre_ids)
+    return sum(1 for g in genre_ids if g in selected)
+
+
+def rank_candidates(
+    candidates: Iterable[Candidate], selected_genre_ids: Iterable[int]
+) -> list[Candidate]:
+    """Order candidates for the deck and truncate to DECK_SIZE (SPEC 6 steps 5-6).
+
+    The ordering must be FULLY deterministic so the frozen deck is identical on
+    every build: matched count DESC, then vote_average DESC, then tmdb_id ASC.
+    The tmdb_id tiebreak is non-negotiable -- SPEC 6 calls it out because without
+    it two films with equal match and equal rating order unpredictably and the
+    deck tests go flaky.
+    """
+    selected = set(selected_genre_ids)
+
+    def sort_key(c: Candidate) -> tuple[int, float, int]:
+        # Python's sorted() is ascending and compares tuples left-to-right, so a
+        # field we want in DESCENDING order has to be negated, while a field we
+        # want ascending is used as-is. Sorting ascending by this key yields:
+        # highest match first, then highest rating, then lowest tmdb_id.
+        matched = matched_genre_count(c.genre_ids, selected)
+        return (-matched, -c.vote_average, c.tmdb_id)
+
+    ordered = sorted(candidates, key=sort_key)
+    return ordered[:DECK_SIZE]
