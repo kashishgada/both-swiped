@@ -89,3 +89,28 @@ class DeckResponse(BaseModel):
 
     session_id: int
     deck: list[DeckFilm]
+
+
+class SwipeCreate(BaseModel):
+    """Body of POST /sessions/{id}/swipes."""
+
+    user_id: int
+    tmdb_id: int
+    decision: str
+
+    @field_validator("decision")
+    @classmethod
+    def decision_is_like_or_pass(cls, value: str) -> str:
+        # SPEC 9: a decision other than 'like' or 'pass' is a 422. Rejecting it
+        # here (not just at the DB CHECK constraint) gives a clear message and
+        # never reaches the database with a bad value.
+        if value not in ("like", "pass"):
+            raise ValueError("decision must be 'like' or 'pass'")
+        return value
+
+
+class SwipeResult(BaseModel):
+    """Response of POST /sessions/{id}/swipes: whether that film is now a match
+    (every user in the session currently likes it)."""
+
+    matched: bool

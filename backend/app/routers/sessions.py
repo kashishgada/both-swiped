@@ -17,7 +17,15 @@ from sqlalchemy.orm import Session as OrmSession
 from .. import models
 from ..deck import build_deck
 from ..deps import get_db, get_tmdb_client
-from ..schemas import DeckFilm, DeckResponse, SessionCreate, SessionResponse
+from ..matching import film_is_match
+from ..schemas import (
+    DeckFilm,
+    DeckResponse,
+    SessionCreate,
+    SessionResponse,
+    SwipeCreate,
+    SwipeResult,
+)
 from ..tmdb import TMDBClient, TMDBUnavailable
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
@@ -128,3 +136,62 @@ def get_deck(
             detail=f"session {session_id} not found",
         )
     return DeckResponse(session_id=session_id, deck=_load_deck(db, session_id))
+
+
+@router.post(
+    "/{session_id}/swipes",
+    status_code=status.HTTP_201_CREATED,
+    response_model=SwipeResult,
+)
+def create_swipe(
+    session_id: int,
+    payload: SwipeCreate,
+    db: OrmSession = Depends(get_db),
+) -> SwipeResult:
+    """Record one swipe (append-only) and report whether the film is now a match.
+
+    The SPEC 9 guards run in order of specificity: unknown session -> 404, a user
+    who is not in the session -> 403, a film that is not in this session's deck
+    -> 422. (A bad decision value is already a 422 from SwipeCreate.) The swipe is
+    always INSERTed -- never an update -- so re-swiping just adds another row and
+    the latest one wins (SPEC 4).
+    """
+    if db.get(models.Session, session_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"session {session_id} not found",
+        )
+
+    if db.get(models.SessionUser, (session_id, payload.user_id)) is None:
+        # SPEC 9: swipe for a user not in the session -> 403.
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="user is not part of this session",
+        )
+
+    in_deck = db.scalar(
+        select(models.SessionDeck.position).where(
+            models.SessionDeck.session_id == session_id,
+            models.SessionDeck.tmdb_id == payload.tmdb_id,
+        )
+    )
+    if in_deck is None:
+        # SPEC 9: swipe for a tmdb_id not in the deck -> 422.
+        raise HTTPException(
+            status_code=422, detail="film is not in this session's deck"
+        )
+
+    db.add(
+        models.Swipe(
+            session_id=session_id,
+            user_id=payload.user_id,
+            tmdb_id=payload.tmdb_id,
+            decision=payload.decision,
+            swiped_at=datetime.now(),
+        )
+    )
+    db.flush()  # so the new swipe is visible to the match query below
+
+    matched = film_is_match(db, session_id, payload.tmdb_id)
+    db.commit()
+    return SwipeResult(matched=matched)
