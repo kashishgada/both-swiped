@@ -17,14 +17,17 @@ from sqlalchemy.orm import Session as OrmSession
 from .. import models
 from ..deck import build_deck
 from ..deps import get_db, get_tmdb_client
-from ..matching import film_is_match
+from ..matching import derive_matches, film_is_match
 from ..schemas import (
     DeckFilm,
     DeckResponse,
+    MatchesResponse,
+    MatchFilm,
     SessionCreate,
     SessionResponse,
     SwipeCreate,
     SwipeResult,
+    WatchedResult,
 )
 from ..tmdb import TMDBClient, TMDBUnavailable
 
@@ -195,3 +198,94 @@ def create_swipe(
     matched = film_is_match(db, session_id, payload.tmdb_id)
     db.commit()
     return SwipeResult(matched=matched)
+
+
+@router.get("/{session_id}/matches", response_model=MatchesResponse)
+def get_matches(
+    session_id: int, db: OrmSession = Depends(get_db)
+) -> MatchesResponse:
+    """Return the session's current matches, newest match first (SPEC 8).
+
+    Matches are derived live from the swipes, never stored, so a film that has
+    dropped out (a later pass) simply does not appear here. Each match carries a
+    `watched` flag read from match_watched, which is independent of match state.
+    """
+    if db.get(models.Session, session_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"session {session_id} not found",
+        )
+
+    ordered_ids = derive_matches(db, session_id)
+    if not ordered_ids:
+        return MatchesResponse(session_id=session_id, matches=[])
+
+    films = {
+        movie.tmdb_id: movie
+        for movie in db.scalars(
+            select(models.Movie).where(models.Movie.tmdb_id.in_(ordered_ids))
+        )
+    }
+    watched_ids = set(
+        db.scalars(
+            select(models.MatchWatched.tmdb_id).where(
+                models.MatchWatched.session_id == session_id,
+                models.MatchWatched.tmdb_id.in_(ordered_ids),
+            )
+        )
+    )
+
+    # Build the response in derive_matches' order (newest match first); a dict
+    # lookup would lose that order, so we iterate ordered_ids, not films.
+    matches = [
+        MatchFilm(
+            tmdb_id=movie.tmdb_id,
+            title=movie.title,
+            original_language=movie.original_language,
+            release_date=movie.release_date,
+            overview=movie.overview,
+            poster_path=movie.poster_path,
+            vote_average=movie.vote_average,
+            vote_count=movie.vote_count,
+            watched=movie.tmdb_id in watched_ids,
+        )
+        for movie in (films[tmdb_id] for tmdb_id in ordered_ids)
+    ]
+    return MatchesResponse(session_id=session_id, matches=matches)
+
+
+@router.post(
+    "/{session_id}/matches/{tmdb_id}/watched", response_model=WatchedResult
+)
+def mark_watched(
+    session_id: int, tmdb_id: int, db: OrmSession = Depends(get_db)
+) -> WatchedResult:
+    """Mark a matched film watched (SPEC 7). Upsert: marking it again just moves
+    the timestamp forward. We require the film to be in this session's deck so a
+    stray id is a clean 422, not a foreign-key 500."""
+    if db.get(models.Session, session_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"session {session_id} not found",
+        )
+    in_deck = db.scalar(
+        select(models.SessionDeck.position).where(
+            models.SessionDeck.session_id == session_id,
+            models.SessionDeck.tmdb_id == tmdb_id,
+        )
+    )
+    if in_deck is None:
+        raise HTTPException(
+            status_code=422, detail="film is not in this session's deck"
+        )
+
+    now = datetime.now()
+    row = db.get(models.MatchWatched, (session_id, tmdb_id))
+    if row is None:
+        db.add(
+            models.MatchWatched(session_id=session_id, tmdb_id=tmdb_id, watched_at=now)
+        )
+    else:
+        row.watched_at = now  # re-marking refreshes the timestamp
+    db.commit()
+    return WatchedResult(session_id=session_id, tmdb_id=tmdb_id, watched_at=now)

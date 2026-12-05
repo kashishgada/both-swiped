@@ -8,7 +8,7 @@ reads these models to generate the /docs schema for free.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
 from pydantic import BaseModel, field_validator
 
@@ -114,3 +114,34 @@ class SwipeResult(BaseModel):
     (every user in the session currently likes it)."""
 
     matched: bool
+
+
+class MatchFilm(BaseModel):
+    """One matched film, served inline with a `watched` flag. Matches have no
+    stored position -- their order is by recency of the match (SPEC 8) -- so
+    unlike DeckFilm there is no position field."""
+
+    tmdb_id: int
+    title: str
+    original_language: str
+    release_date: date | None
+    overview: str
+    poster_path: str | None
+    vote_average: float
+    vote_count: int
+    watched: bool
+
+
+class MatchesResponse(BaseModel):
+    """Response of GET /sessions/{id}/matches, newest match first."""
+
+    session_id: int
+    matches: list[MatchFilm]
+
+
+class WatchedResult(BaseModel):
+    """Response of POST /sessions/{id}/matches/{tmdb_id}/watched."""
+
+    session_id: int
+    tmdb_id: int
+    watched_at: datetime
