@@ -165,14 +165,17 @@ class TMDBClient:
 
         # TMDB nests the keyword list two levels deep in this reply:
         #   data["keywords"]["keywords"] -> [{"id": 9663, "name": "sequel"}, ...]
-        # We want a flat list of just the names, e.g. ["sequel", "heist"].
-        #
-        keyword_names: list[str] = [k["name"] for k in data["keywords"]["keywords"]]
+        # We keep BOTH id and name per keyword: the id is needed to cache the
+        # link in movie_keywords (which FKs to keywords.keyword_id), and the name
+        # is what the frontend shows. Callers that only want names map over these.
+        keywords = [
+            {"id": k["id"], "name": k["name"]} for k in data["keywords"]["keywords"]
+        ]
 
         # Return a small, clean dict -- only the fields the rest of the app needs,
         # not TMDB's giant raw response. runtime can be null for some films.
         return {
             "tmdb_id": data["id"],
             "runtime": data.get("runtime"),
-            "keywords": keyword_names,
+            "keywords": keywords,
         }

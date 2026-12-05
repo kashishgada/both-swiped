@@ -21,6 +21,7 @@ from ..matching import derive_matches, film_is_match
 from ..schemas import (
     DeckFilm,
     DeckResponse,
+    FilmDetail,
     MatchesResponse,
     MatchFilm,
     SessionCreate,
@@ -29,7 +30,7 @@ from ..schemas import (
     SwipeResult,
     WatchedResult,
 )
-from ..tmdb import TMDBClient, TMDBUnavailable
+from ..tmdb import TMDBClient, TMDBNotFound, TMDBUnavailable
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
@@ -289,3 +290,95 @@ def mark_watched(
         row.watched_at = now  # re-marking refreshes the timestamp
     db.commit()
     return WatchedResult(session_id=session_id, tmdb_id=tmdb_id, watched_at=now)
+
+
+def _keyword_names(db: OrmSession, tmdb_id: int) -> list[str]:
+    """The cached keyword names for a film, ordered by keyword id for a stable
+    response."""
+    return list(
+        db.scalars(
+            select(models.Keyword.name)
+            .join(
+                models.MovieKeyword,
+                models.MovieKeyword.keyword_id == models.Keyword.keyword_id,
+            )
+            .where(models.MovieKeyword.tmdb_id == tmdb_id)
+            .order_by(models.Keyword.keyword_id)
+        )
+    )
+
+
+@router.get("/{session_id}/films/{tmdb_id}", response_model=FilmDetail)
+def get_film(
+    session_id: int,
+    tmdb_id: int,
+    db: OrmSession = Depends(get_db),
+    client: TMDBClient = Depends(get_tmdb_client),
+) -> FilmDetail:
+    """Return one deck film with its runtime and keywords, fetching detail LAZILY
+    (SPEC 5). The first request for a film calls TMDB and caches runtime +
+    keywords; later requests read the cache and make no TMDB call. This is why
+    creating a 60-film session makes zero detail calls.
+    """
+    if db.get(models.Session, session_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"session {session_id} not found",
+        )
+
+    in_deck = db.scalar(
+        select(models.SessionDeck.position).where(
+            models.SessionDeck.session_id == session_id,
+            models.SessionDeck.tmdb_id == tmdb_id,
+        )
+    )
+    if in_deck is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="film is not in this session's deck",
+        )
+
+    movie = db.get(models.Movie, tmdb_id)
+
+    if movie.detail_fetched_at is None:
+        # Not cached yet: fetch once and store it.
+        try:
+            detail = client.detail(tmdb_id)
+        except TMDBNotFound as exc:
+            # SPEC 9: TMDB has no such film -> 404, and do NOT cache the negative
+            # (detail_fetched_at stays null, so a later retry is still allowed).
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="TMDB has no detail for this film",
+            ) from exc
+        except TMDBUnavailable as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
+            ) from exc
+
+        movie.runtime = detail["runtime"]
+        movie.detail_fetched_at = datetime.now()
+
+        # Upsert the keyword vocabulary, then the movie<->keyword links. Flush the
+        # keywords first so the movie_keywords FK is satisfiable.
+        for keyword in detail["keywords"]:
+            if db.get(models.Keyword, keyword["id"]) is None:
+                db.add(models.Keyword(keyword_id=keyword["id"], name=keyword["name"]))
+        db.flush()
+        for keyword in detail["keywords"]:
+            if db.get(models.MovieKeyword, (tmdb_id, keyword["id"])) is None:
+                db.add(models.MovieKeyword(tmdb_id=tmdb_id, keyword_id=keyword["id"]))
+        db.commit()
+
+    return FilmDetail(
+        tmdb_id=movie.tmdb_id,
+        title=movie.title,
+        original_language=movie.original_language,
+        release_date=movie.release_date,
+        overview=movie.overview,
+        poster_path=movie.poster_path,
+        vote_average=movie.vote_average,
+        vote_count=movie.vote_count,
+        runtime=movie.runtime,
+        keywords=_keyword_names(db, tmdb_id),
+    )

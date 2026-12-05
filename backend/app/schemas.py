@@ -91,6 +91,23 @@ class DeckResponse(BaseModel):
     deck: list[DeckFilm]
 
 
+class FilmDetail(BaseModel):
+    """Response of GET /sessions/{id}/films/{tmdb_id}: a deck film plus the lazily
+    fetched runtime and keyword names. runtime stays null if TMDB has no runtime
+    for the film; keywords is the list of keyword names."""
+
+    tmdb_id: int
+    title: str
+    original_language: str
+    release_date: date | None
+    overview: str
+    poster_path: str | None
+    vote_average: float
+    vote_count: int
+    runtime: int | None
+    keywords: list[str]
+
+
 class SwipeCreate(BaseModel):
     """Body of POST /sessions/{id}/swipes."""
 

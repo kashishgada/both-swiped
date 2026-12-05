@@ -62,7 +62,7 @@ def test_discover_joins_genres_with_or_not_and(monkeypatch):
 
 # --- detail fetch -----------------------------------------------------------
 
-def test_detail_returns_runtime_and_flat_keywords(monkeypatch):
+def test_detail_returns_runtime_and_keywords_with_ids(monkeypatch):
     body = {
         "id": 671,
         "runtime": 152,
@@ -72,7 +72,13 @@ def test_detail_returns_runtime_and_flat_keywords(monkeypatch):
 
     result = TMDBClient().detail(671)
 
-    assert result == {"tmdb_id": 671, "runtime": 152, "keywords": ["magic", "witch"]}
+    # id + name per keyword: the id caches the movie_keywords link, the name is
+    # what the frontend displays.
+    assert result == {
+        "tmdb_id": 671,
+        "runtime": 152,
+        "keywords": [{"id": 1, "name": "magic"}, {"id": 2, "name": "witch"}],
+    }
 
 
 # --- SPEC 9 error handling --------------------------------------------------
