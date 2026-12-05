@@ -1,0 +1,91 @@
+"""Pydantic request/response models for the API (SPEC sections 7 and 9).
+
+These are the boundary between raw JSON and our code. Validation that SPEC 9
+demands on the way in lives in the field validators here, so a bad request is
+rejected with a 422 before any router code or database work runs. FastAPI also
+reads these models to generate the /docs schema for free.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+from pydantic import BaseModel, field_validator
+
+from .config import SUPPORTED_LANGUAGES
+
+
+class SessionCreate(BaseModel):
+    """Body of POST /sessions."""
+
+    user_ids: list[int]
+    languages: list[str]
+    genre_ids: list[int]
+
+    @field_validator("user_ids")
+    @classmethod
+    def exactly_two_distinct_users(cls, value: list[int]) -> list[int]:
+        # SPEC 7/9: exactly two users in M0-M4, and the message must name the
+        # limit. More than two is explicitly out of scope, not a feature to add.
+        if len(value) != 2:
+            raise ValueError("a session requires exactly 2 user_ids")
+        if len(set(value)) != 2:
+            raise ValueError("the 2 user_ids must be different users")
+        return value
+
+    @field_validator("languages")
+    @classmethod
+    def non_empty_supported_languages(cls, value: list[str]) -> list[str]:
+        # SPEC 9: empty languages -> 422. We also reject codes outside the
+        # supported list, which otherwise would KeyError on the vote-floor
+        # lookup deep in the deck builder (a 500) instead of a clean 422 here.
+        if not value:
+            raise ValueError("languages must not be empty")
+        unknown = [code for code in value if code not in SUPPORTED_LANGUAGES]
+        if unknown:
+            raise ValueError(f"unsupported language codes: {unknown}")
+        return value
+
+    @field_validator("genre_ids")
+    @classmethod
+    def non_empty_genres(cls, value: list[int]) -> list[int]:
+        # SPEC 9: empty genre_ids -> 422.
+        if not value:
+            raise ValueError("genre_ids must not be empty")
+        return value
+
+
+class DeckFilm(BaseModel):
+    """One film in a deck, served inline with its stored position (SPEC 7).
+
+    from_attributes lets us build this straight from a (SessionDeck, Movie) pair
+    read out of the ORM, without copying fields by hand everywhere.
+    """
+
+    model_config = {"from_attributes": True}
+
+    position: int
+    tmdb_id: int
+    title: str
+    original_language: str
+    release_date: date | None
+    overview: str
+    poster_path: str | None
+    vote_average: float
+    vote_count: int
+
+
+class SessionResponse(BaseModel):
+    """Response of POST /sessions: the session id, its frozen deck, and an
+    optional warning used when discover matched nothing (SPEC 9)."""
+
+    session_id: int
+    deck: list[DeckFilm]
+    warning: str | None = None
+
+
+class DeckResponse(BaseModel):
+    """Response of GET /sessions/{id}/deck."""
+
+    session_id: int
+    deck: list[DeckFilm]

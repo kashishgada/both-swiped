@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
 
 from . import models
@@ -70,15 +71,28 @@ def _fetch_candidates(
     return pooled
 
 
-def _ensure_genre(db: OrmSession, genre_id: int) -> None:
-    """movie_genres has a FK to genres, but the discover response carries only
-    genre IDs, not names. So we guarantee a genres row exists, inserting a
-    placeholder name if it is missing. GET /genres owns the real names and
-    backfills them; this never overwrites a name already stored, so a deck built
-    after the genre cache is warm keeps the proper names.
+def _ensure_genres(db: OrmSession, genre_ids: set[int]) -> None:
+    """Guarantee a genres row exists for every id, because movie_genres has a FK
+    to genres but the discover response carries only genre IDs, not names.
+
+    Done as ONE batch per build (a single SELECT for what already exists, then
+    one INSERT per missing id) rather than a lookup per film. A per-film check
+    would re-add a shared genre like "Comedy" for each film that has it: with
+    autoflush off the pending duplicates are invisible to a later get() and
+    collide at flush. GET /genres owns the real names and backfills them; this
+    never overwrites a name already stored, so a warm genre cache keeps its
+    proper names.
     """
-    if db.get(models.Genre, genre_id) is None:
+    if not genre_ids:
+        return
+    already_stored = set(
+        db.scalars(
+            select(models.Genre.genre_id).where(models.Genre.genre_id.in_(genre_ids))
+        ).all()
+    )
+    for genre_id in genre_ids - already_stored:
         db.add(models.Genre(genre_id=genre_id, name=f"TMDB genre {genre_id}"))
+    db.flush()  # persist genres before the movie_genres rows that reference them
 
 
 def _upsert_movie(db: OrmSession, result: dict, now: datetime) -> None:
@@ -110,7 +124,7 @@ def _upsert_movie(db: OrmSession, result: dict, now: datetime) -> None:
             setattr(movie, name, value)
 
     for genre_id in result.get("genre_ids", []):
-        _ensure_genre(db, genre_id)
+        # genres rows are ensured in one batch by the caller before this runs.
         # (tmdb_id, genre_id) is the composite PK, so a get() dedupes the link
         # and makes a repeat build idempotent rather than a duplicate-key error.
         if db.get(models.MovieGenre, (tmdb_id, genre_id)) is None:
@@ -136,6 +150,14 @@ def build_deck(
     now = now or datetime.now()
 
     pooled = _fetch_candidates(client, languages, genre_ids)
+
+    # Ensure every genre referenced across the whole pool exists first (one
+    # batch), so the movie_genres FK is satisfiable when the films are upserted.
+    all_genre_ids: set[int] = set()
+    for result in pooled.values():
+        all_genre_ids.update(result.get("genre_ids", []))
+    _ensure_genres(db, all_genre_ids)
+
     for result in pooled.values():
         _upsert_movie(db, result, now)
 
