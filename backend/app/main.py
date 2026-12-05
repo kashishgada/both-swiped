@@ -1,8 +1,9 @@
 from fastapi import FastAPI
 
-from app.routers import health, sessions
+from app.routers import health, sessions, users
 
 app = FastAPI(title="both-swiped")
 
 app.include_router(health.router)
 app.include_router(sessions.router)
+app.include_router(users.router)

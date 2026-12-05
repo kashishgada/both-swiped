@@ -91,6 +91,43 @@ class DeckResponse(BaseModel):
     deck: list[DeckFilm]
 
 
+class UserCreate(BaseModel):
+    """Body of POST /users. name is trimmed and must be non-empty."""
+
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def non_empty_name(cls, value: str) -> str:
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError("name must not be empty")
+        return trimmed
+
+
+class UserResponse(BaseModel):
+    """A user, as returned by POST /users."""
+
+    model_config = {"from_attributes": True}
+
+    id: int
+    name: str
+
+
+class LanguageOption(BaseModel):
+    """One selectable language (SPEC 2), shaped for a multi-select UI."""
+
+    code: str
+    name: str
+
+
+class GenreOption(BaseModel):
+    """One TMDB movie genre (SPEC 7), shaped for a multi-select UI."""
+
+    id: int
+    name: str
+
+
 class FilmDetail(BaseModel):
     """Response of GET /sessions/{id}/films/{tmdb_id}: a deck film plus the lazily
     fetched runtime and keyword names. runtime stays null if TMDB has no runtime
