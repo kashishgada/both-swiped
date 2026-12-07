@@ -81,6 +81,17 @@ def test_detail_returns_runtime_and_keywords_with_ids(monkeypatch):
     }
 
 
+def test_genres_returns_id_name_list(monkeypatch):
+    body = {"genres": [{"id": 28, "name": "Action"}, {"id": 35, "name": "Comedy"}]}
+    fake = _FakeGet(_response(200, body))
+    monkeypatch.setattr("app.tmdb.httpx.get", fake)
+
+    result = TMDBClient().genres()
+
+    assert result == [{"id": 28, "name": "Action"}, {"id": 35, "name": "Comedy"}]
+    assert fake.calls[0]["url"].endswith("/genre/movie/list")
+
+
 # --- SPEC 9 error handling --------------------------------------------------
 
 def test_missing_film_raises_not_found(monkeypatch):

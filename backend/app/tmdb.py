@@ -153,6 +153,16 @@ class TMDBClient:
         }
         return self._get("/discover/movie", params)
 
+    def genres(self) -> list[dict]:
+        """Fetch TMDB's official movie-genre list: [{"id", "name"}, ...] (SPEC 7).
+
+        One call returns the whole vocabulary. The caller caches it in the genres
+        table; every genre_id that discover can return is in this list, which is
+        why caching it fixes the placeholder names the deck builder inserts.
+        """
+        data = self._get("/genre/movie/list", {})
+        return [{"id": g["id"], "name": g["name"]} for g in data["genres"]]
+
     def detail(self, tmdb_id: int) -> dict:
         """Fetch one film's detail: runtime and keywords in a SINGLE request.
 
