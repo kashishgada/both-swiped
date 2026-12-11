@@ -92,17 +92,24 @@ class DeckResponse(BaseModel):
 
 
 class UserCreate(BaseModel):
-    """Body of POST /users. name is trimmed and must be non-empty."""
+    """Body of POST /users. name is trimmed, lowercased, and must be non-empty."""
 
     name: str
 
     @field_validator("name")
     @classmethod
-    def non_empty_name(cls, value: str) -> str:
-        trimmed = value.strip()
-        if not trimmed:
+    def normalise_name(cls, value: str) -> str:
+        # Normalise before it ever reaches the router: strip surrounding spaces,
+        # then lowercase. The router looks a user up by name and inserts by the
+        # same value, so normalising here (one place) makes "Kashish", "kashish"
+        # and "  KASHISH " all resolve to the single stored user "kashish".
+        # Without this, users.name is UNIQUE but case-sensitive, so each casing
+        # would be a different row. Trade-off: the stored name is always
+        # lowercase, so we don't preserve the exact capitalisation the user typed.
+        normalised = value.strip().lower()
+        if not normalised:
             raise ValueError("name must not be empty")
-        return trimmed
+        return normalised
 
 
 class UserResponse(BaseModel):

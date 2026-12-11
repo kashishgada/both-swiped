@@ -10,20 +10,30 @@ def test_create_new_user_returns_201(make_api):
     response = client.post("/users", json={"name": "Cy"})
     assert response.status_code == 201
     body = response.json()
-    assert body["name"] == "Cy" and isinstance(body["id"], int)
+    # The stored name is normalised to lowercase, even though "Cy" was sent.
+    assert body["name"] == "cy" and isinstance(body["id"], int)
 
 
-def test_existing_name_returns_same_user_200(make_api):
-    """The fixture seeds 'Ada' as id 1; asking for 'Ada' returns that user."""
+def test_same_name_different_casing_is_one_user(make_api):
+    """The core dedup rule: "Kashish", "KASHISH" and "  kashish  " are the same
+    person. The first creates the user (201); the rest return it (200) with the
+    same id, because the name is normalised before the lookup."""
     client = make_api(FakeTMDB())
-    response = client.post("/users", json={"name": "Ada"})
-    assert response.status_code == 200
-    assert response.json() == {"id": 1, "name": "Ada"}
+
+    first = client.post("/users", json={"name": "Kashish"})
+    assert first.status_code == 201
+    user_id = first.json()["id"]
+
+    for variant in ("KASHISH", "kashish", "  Kashish  "):
+        again = client.post("/users", json={"name": variant})
+        assert again.status_code == 200
+        assert again.json() == {"id": user_id, "name": "kashish"}
 
 
-def test_name_is_trimmed(make_api):
+def test_name_is_trimmed_and_lowercased(make_api):
     client = make_api(FakeTMDB())
-    assert client.post("/users", json={"name": "  Ada  "}).json()["id"] == 1
+    body = client.post("/users", json={"name": "  Mia  "}).json()
+    assert body["name"] == "mia"
 
 
 def test_empty_name_is_422(make_api):
