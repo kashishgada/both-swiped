@@ -1,26 +1,53 @@
 @import "tailwindcss";
 
+/*
+  Warm & romantic theme. Tailwind v4 reads design tokens from this @theme block
+  (there is no tailwind.config.js). Each token below becomes a utility class,
+  e.g. --color-rose -> bg-rose / text-rose, so the palette lives in ONE place
+  and the components stay free of raw hex values.
+*/
+@theme {
+  /* Surfaces */
+  --color-cream: #fff7f3; /* page base, warmest off-white */
+  --color-surface: #ffffff; /* cards */
+
+  /* Ink (warm, not pure black, so it feels soft) */
+  --color-ink: #3d2a32;
+  --color-ink-soft: #7a6670;
+
+  /* Brand: rose = "like"/primary, peach = secondary accent */
+  --color-rose: #e75a86;
+  --color-rose-deep: #c8406b;
+  --color-peach: #ffb38a;
+
+  /* Pass = a calm, non-alarming slate (we never want "no" to feel harsh) */
+  --color-pass: #9aa7b4;
+
+  /* Match celebration gold */
+  --color-gold: #f2b705;
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light; /* this theme is intentionally light only */
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html,
+body {
+  height: 100%;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  /* A soft sunset wash behind every screen. Fixed so it doesn't scroll away. */
+  background: linear-gradient(160deg, #fff1ea 0%, #ffe3ea 55%, #ffd9e6 100%);
+  background-attachment: fixed;
+  color: var(--color-ink);
+  font-family: var(--font-sans), system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  /* Prevent the rubber-band / pull-to-refresh fighting the swipe gestures. */
+  overscroll-behavior: none;
+}
+
+/* Let swipe cards own horizontal dragging without the browser hijacking it. */
+.touch-none {
+  touch-action: none;
 }
