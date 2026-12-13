@@ -6,7 +6,13 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { ApiError, getDeck, getFilmDetail, postSwipe } from "@/lib/api";
-import { loadIdentity, saveIdentity, type Identity } from "@/lib/session";
+import {
+  loadIdentity,
+  loadProgress,
+  saveIdentity,
+  saveProgress,
+  type Identity,
+} from "@/lib/session";
 import type { DeckFilm, FilmDetail, SwipeDecision } from "@/lib/types";
 import { SwipeCard } from "@/components/SwipeCard";
 import { FilmDetailSheet } from "@/components/FilmDetailSheet";
@@ -20,8 +26,31 @@ export function SwipeScreen() {
   const search = useSearchParams();
   const sessionId = Number(params.sessionId);
 
+  /* Resolve identity during render (no effect needed): the partner's identity is
+     in the share link's query, the host's is in storage. Derived, not stored in
+     state, so it can't trigger a cascading re-render. Computed before the state
+     below because the starting card index is read from this user's saved
+     progress. */
+  const identity = useMemo<Identity | null>(() => {
+    const u = search.get("u");
+    if (u) {
+      return {
+        sessionId,
+        userId: Number(u),
+        name: search.get("name") ?? "You",
+        partnerName: search.get("from") ?? "your partner",
+      };
+    }
+    const stored = loadIdentity();
+    return stored && stored.sessionId === sessionId ? stored : null;
+  }, [sessionId, search]);
+
   const [films, setFilms] = useState<DeckFilm[] | null>(null);
-  const [index, setIndex] = useState(0);
+  // Resume at the card this phone last left off on (saved per session + user),
+  // so returning from the matches screen doesn't restart at the first film.
+  const [index, setIndex] = useState(() =>
+    loadProgress(sessionId, identity?.userId ?? null),
+  );
   const [error, setError] = useState<string | null>(null);
 
   // Lazy film detail (runtime + keywords), cached by tmdb_id as we prefetch.
@@ -44,29 +73,19 @@ export function SwipeScreen() {
   // doesn't depend on (and re-run with) the details map as entries arrive.
   const requested = useRef<Set<number>>(new Set());
 
-  /* Resolve identity during render (no effect needed): the partner's identity is
-     in the share link's query, the host's is in storage. Derived, not stored in
-     state, so it can't trigger a cascading re-render. */
-  const identity = useMemo<Identity | null>(() => {
-    const u = search.get("u");
-    if (u) {
-      return {
-        sessionId,
-        userId: Number(u),
-        name: search.get("name") ?? "You",
-        partnerName: search.get("from") ?? "your partner",
-      };
-    }
-    const stored = loadIdentity();
-    return stored && stored.sessionId === sessionId ? stored : null;
-  }, [sessionId, search]);
-
   /* Persist a link-derived identity so a later refresh (with no query) still
      knows who this phone is. Writing to storage is a side effect, so it belongs
      in an effect rather than in the memo above. */
   useEffect(() => {
     if (identity) saveIdentity(identity);
   }, [identity]);
+
+  /* Remember how far through the deck this phone is. Writing on every index
+     change means a trip to the matches screen and back resumes at the same
+     card. */
+  useEffect(() => {
+    if (identity) saveProgress(sessionId, identity.userId, index);
+  }, [identity, sessionId, index]);
 
   /* Load the frozen deck for this session. */
   useEffect(() => {

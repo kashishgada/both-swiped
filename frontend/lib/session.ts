@@ -39,6 +39,37 @@ export function clearIdentity(): void {
 }
 
 /*
+ * Swipe progress for a session, kept per phone. We store the index of the next
+ * card to show so leaving for the matches screen and coming back resumes where
+ * you left off instead of restarting at the first film. This is a local
+ * convenience only: the server stays the source of truth for the swipes
+ * themselves, so losing this value (cleared storage, a different phone) just
+ * restarts the deck and at worst re-shows a card or two.
+ */
+const PROGRESS_KEY = "both-swiped:progress";
+
+function progressKey(sessionId: number, userId: number): string {
+  return `${PROGRESS_KEY}:${sessionId}:${userId}`;
+}
+
+export function saveProgress(
+  sessionId: number,
+  userId: number,
+  index: number,
+): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(progressKey(sessionId, userId), String(index));
+}
+
+export function loadProgress(sessionId: number, userId: number | null): number {
+  if (typeof window === "undefined" || userId === null) return 0;
+  const raw = localStorage.getItem(progressKey(sessionId, userId));
+  const parsed = raw === null ? 0 : Number.parseInt(raw, 10);
+  // Guard against a corrupt/negative value: fall back to the start of the deck.
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+/*
  * The absolute link the host sends to their partner. It carries the session id
  * (in the path) plus the partner's user id and name (in the query) so the second
  * phone knows exactly who it is the moment it opens the link.
