@@ -1,0 +1,337 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import Link from "next/link";
+import { useParams, useSearchParams } from "next/navigation";
+import { AnimatePresence, motion } from "motion/react";
+import { ApiError, getDeck, getFilmDetail, postSwipe } from "@/lib/api";
+import { loadIdentity, saveIdentity, type Identity } from "@/lib/session";
+import type { DeckFilm, FilmDetail, SwipeDecision } from "@/lib/types";
+import { SwipeCard } from "@/components/SwipeCard";
+import { FilmDetailSheet } from "@/components/FilmDetailSheet";
+import { PosterImage } from "@/components/PosterImage";
+
+/* How many upcoming films to prefetch detail for (SPEC section 5: 3 ahead). */
+const PREFETCH_AHEAD = 3;
+
+export function SwipeScreen() {
+  const params = useParams<{ sessionId: string }>();
+  const search = useSearchParams();
+  const sessionId = Number(params.sessionId);
+
+  const [films, setFilms] = useState<DeckFilm[] | null>(null);
+  const [index, setIndex] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+
+  // Lazy film detail (runtime + keywords), cached by tmdb_id as we prefetch.
+  const [details, setDetails] = useState<Map<number, FilmDetail>>(new Map());
+
+  // Button-driven exits for the top card: bump nonce to trigger a fly-out.
+  const [trigger, setTrigger] = useState<{
+    decision: SwipeDecision;
+    nonce: number;
+  } | null>(null);
+  const pending = useRef(false);
+
+  // Celebration overlay for a fresh match.
+  const [matchFilm, setMatchFilm] = useState<DeckFilm | null>(null);
+
+  // The film whose detail sheet is open (null = closed).
+  const [detailFilm, setDetailFilm] = useState<DeckFilm | null>(null);
+
+  // tmdb_ids we've already started a detail fetch for, so the prefetch effect
+  // doesn't depend on (and re-run with) the details map as entries arrive.
+  const requested = useRef<Set<number>>(new Set());
+
+  /* Resolve identity during render (no effect needed): the partner's identity is
+     in the share link's query, the host's is in storage. Derived, not stored in
+     state, so it can't trigger a cascading re-render. */
+  const identity = useMemo<Identity | null>(() => {
+    const u = search.get("u");
+    if (u) {
+      return {
+        sessionId,
+        userId: Number(u),
+        name: search.get("name") ?? "You",
+        partnerName: search.get("from") ?? "your partner",
+      };
+    }
+    const stored = loadIdentity();
+    return stored && stored.sessionId === sessionId ? stored : null;
+  }, [sessionId, search]);
+
+  /* Persist a link-derived identity so a later refresh (with no query) still
+     knows who this phone is. Writing to storage is a side effect, so it belongs
+     in an effect rather than in the memo above. */
+  useEffect(() => {
+    if (identity) saveIdentity(identity);
+  }, [identity]);
+
+  /* Load the frozen deck for this session. */
+  useEffect(() => {
+    if (!identity) return;
+    getDeck(sessionId)
+      .then((res) => setFilms(res.deck))
+      .catch((err) =>
+        setError(
+          err instanceof ApiError ? err.message : "Could not load the deck.",
+        ),
+      );
+  }, [identity, sessionId]);
+
+  /* Prefetch detail for the next few films so taps feel instant and we honour
+     the spec's "prefetch 3 ahead" rule. A missing film (404) is ignored; detail
+     is enrichment, not required to show the card. */
+  useEffect(() => {
+    if (!films) return;
+    const upcoming = films.slice(index, index + PREFETCH_AHEAD);
+    for (const film of upcoming) {
+      if (requested.current.has(film.tmdb_id)) continue;
+      requested.current.add(film.tmdb_id);
+      getFilmDetail(sessionId, film.tmdb_id)
+        .then((detail) =>
+          setDetails((prev) => new Map(prev).set(film.tmdb_id, detail)),
+        )
+        .catch(() => {
+          /* ignore: film has no detail / TMDB 404. Drop it from `requested` so
+             a later pass may retry. */
+          requested.current.delete(film.tmdb_id);
+        });
+    }
+  }, [films, index, sessionId]);
+
+  const recordDecision = useCallback(
+    async (film: DeckFilm, decision: SwipeDecision) => {
+      if (!identity) return;
+      try {
+        const result = await postSwipe(
+          sessionId,
+          identity.userId,
+          film.tmdb_id,
+          decision,
+        );
+        if (result.matched) setMatchFilm(film);
+      } catch {
+        // Non-blocking: swipes are append-only, so a missed one can be redone.
+        setError("That swipe didn't save. Check your connection.");
+      }
+    },
+    [identity, sessionId],
+  );
+
+  /* The single place a decision lands (from drag OR buttons). The card has
+     already flown out by now, so we advance and fire the API optimistically. */
+  const handleDecision = useCallback(
+    (film: DeckFilm, decision: SwipeDecision) => {
+      pending.current = false;
+      setTrigger(null);
+      setIndex((i) => i + 1);
+      void recordDecision(film, decision);
+    },
+    [recordDecision],
+  );
+
+  function pressButton(decision: SwipeDecision) {
+    if (pending.current) return; // ignore taps mid-animation
+    pending.current = true;
+    setTrigger({ decision, nonce: Date.now() });
+  }
+
+  const top = films && index < films.length ? films[index] : null;
+  const peek = films && index + 1 < films.length ? films[index + 1] : null;
+
+  const progressLabel = useMemo(() => {
+    if (!films) return "";
+    if (films.length === 0) return "No films";
+    return `${Math.min(index + 1, films.length)} / ${films.length}`;
+  }, [films, index]);
+
+  /* ---- States ------------------------------------------------------------ */
+  if (!identity) {
+    return (
+      <Centered>
+        <p className="text-center text-ink-soft">
+          Open your personal link to join this session.
+        </p>
+        <Link href="/" className="font-bold text-rose underline">
+          Back to setup
+        </Link>
+      </Centered>
+    );
+  }
+
+  if (error && !films) {
+    return (
+      <Centered>
+        <p className="text-center text-rose-deep">{error}</p>
+        <Link href="/" className="font-bold text-rose underline">
+          Back to setup
+        </Link>
+      </Centered>
+    );
+  }
+
+  if (!films) {
+    return <Centered>Loading your deck…</Centered>;
+  }
+
+  if (films.length === 0) {
+    return (
+      <Centered>
+        <p className="text-center text-ink-soft">
+          No films matched those filters. Try broadening your languages or genres.
+        </p>
+        <Link href="/" className="font-bold text-rose underline">
+          Change filters
+        </Link>
+      </Centered>
+    );
+  }
+
+  const matchesHref = `/s/${sessionId}/matches?u=${identity.userId}`;
+
+  return (
+    <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 pt-3">
+      {/* Top bar: who you are + progress + a shortcut to matches. */}
+      <header className="flex items-center justify-between px-1 pb-3">
+        <span className="text-sm font-bold text-ink">
+          {identity.name}
+          <span className="font-normal text-ink-soft"> & {identity.partnerName}</span>
+        </span>
+        <span className="text-sm font-semibold text-ink-soft">{progressLabel}</span>
+        <Link
+          href={matchesHref}
+          className="rounded-full bg-surface/80 px-3 py-1 text-sm font-bold text-rose-deep shadow-sm"
+        >
+          Matches ♥
+        </Link>
+      </header>
+
+      {top ? (
+        <>
+          {/* Card area, locked to a poster's 2:3 aspect ratio. */}
+          <div className="relative mx-auto aspect-[2/3] w-full">
+            {peek && (
+              <div className="absolute inset-0 -z-0 scale-[0.94] translate-y-3 opacity-90">
+                <SwipeCard
+                  key={peek.tmdb_id}
+                  film={peek}
+                  detail={details.get(peek.tmdb_id)}
+                  interactive={false}
+                  trigger={null}
+                  onDecision={() => {}}
+                />
+              </div>
+            )}
+            <SwipeCard
+              key={top.tmdb_id}
+              film={top}
+              detail={details.get(top.tmdb_id)}
+              interactive
+              trigger={trigger}
+              onDecision={(decision) => handleDecision(top, decision)}
+              onOpenDetail={() => setDetailFilm(top)}
+            />
+          </div>
+
+          {/* Big thumb-friendly buttons mirror the swipe gestures. */}
+          <div className="flex items-center justify-center gap-8 py-6">
+            <button
+              type="button"
+              aria-label="Pass"
+              onClick={() => pressButton("pass")}
+              className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-pass bg-surface text-3xl text-pass shadow-md active:scale-90"
+            >
+              ✕
+            </button>
+            <button
+              type="button"
+              aria-label="Like"
+              onClick={() => pressButton("like")}
+              className="flex h-20 w-20 items-center justify-center rounded-full bg-rose text-4xl text-white shadow-lg shadow-rose/40 active:scale-90"
+            >
+              ♥
+            </button>
+          </div>
+        </>
+      ) : (
+        /* Deck exhausted. */
+        <Centered>
+          <div className="text-5xl">🍿</div>
+          <p className="text-center text-xl font-extrabold">
+            That&apos;s the whole deck!
+          </p>
+          <p className="text-center text-ink-soft">
+            See the films you and {identity.partnerName} both liked.
+          </p>
+          <Link
+            href={matchesHref}
+            className="rounded-full bg-rose px-8 py-4 text-lg font-extrabold text-white shadow-lg shadow-rose/30 active:scale-95"
+          >
+            See our matches ♥
+          </Link>
+        </Centered>
+      )}
+
+      {error && top && (
+        <p className="pb-2 text-center text-xs text-rose-deep">{error}</p>
+      )}
+
+      {/* Tap-to-open film detail sheet. */}
+      <AnimatePresence>
+        {detailFilm && (
+          <FilmDetailSheet
+            film={detailFilm}
+            detail={details.get(detailFilm.tmdb_id)}
+            onClose={() => setDetailFilm(null)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Match celebration. */}
+      <AnimatePresence>
+        {matchFilm && (
+          <motion.div
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-5 bg-black/60 px-8 backdrop-blur-sm"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setMatchFilm(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.6, rotate: -6 }}
+              animate={{ scale: 1, rotate: 0 }}
+              transition={{ type: "spring", stiffness: 260, damping: 18 }}
+              className="flex flex-col items-center gap-4"
+            >
+              <p className="text-4xl font-black text-white drop-shadow">
+                It&apos;s a match! 🎉
+              </p>
+              <div className="h-56 w-40 overflow-hidden rounded-2xl shadow-2xl">
+                <PosterImage
+                  posterPath={matchFilm.poster_path}
+                  title={matchFilm.title}
+                  size="w342"
+                  className="h-full w-full"
+                />
+              </div>
+              <p className="text-center text-lg font-bold text-white">
+                You both liked {matchFilm.title}
+              </p>
+              <p className="text-sm text-white/70">tap to keep swiping</p>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </main>
+  );
+}
+
+function Centered({ children }: { children: ReactNode }) {
+  return (
+    <main className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center gap-4 px-8">
+      {children}
+    </main>
+  );
+}
