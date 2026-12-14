@@ -196,14 +196,17 @@ class TMDBClient:
         return data.get("results", [])
 
     def detail(self, tmdb_id: int) -> dict:
-        """Fetch one film's detail: runtime and keywords in a SINGLE request.
+        """Fetch one film's detail: runtime, keywords and a trailer in ONE request.
 
-        SPEC section 5: use append_to_response=keywords so runtime and keywords
-        come back together. Do NOT call /movie/{id} and /movie/{id}/keywords
-        separately. This is called lazily -- one film at a time, when the
-        frontend asks for it -- never for the whole 60-film deck at once.
+        SPEC section 5: use append_to_response=keywords,videos so runtime,
+        keywords and the video list all come back together. Do NOT call
+        /movie/{id} and /movie/{id}/keywords separately. This is called lazily --
+        one film at a time, when the frontend asks for it -- never for the whole
+        deck at once.
         """
-        data = self._get(f"/movie/{tmdb_id}", {"append_to_response": "keywords"})
+        data = self._get(
+            f"/movie/{tmdb_id}", {"append_to_response": "keywords,videos"}
+        )
 
         # TMDB nests the keyword list two levels deep in this reply:
         #   data["keywords"]["keywords"] -> [{"id": 9663, "name": "sequel"}, ...]
@@ -214,10 +217,46 @@ class TMDBClient:
             {"id": k["id"], "name": k["name"]} for k in data["keywords"]["keywords"]
         ]
 
+        # Videos live under data["videos"]["results"]; _pick_trailer_key distils
+        # that list down to the single YouTube key the UI links to (or None).
+        videos = data.get("videos", {}).get("results", [])
+
         # Return a small, clean dict -- only the fields the rest of the app needs,
         # not TMDB's giant raw response. runtime can be null for some films.
         return {
             "tmdb_id": data["id"],
             "runtime": data.get("runtime"),
             "keywords": keywords,
+            "trailer_key": _pick_trailer_key(videos),
         }
+
+
+def _pick_trailer_key(videos: list[dict]) -> str | None:
+    """Choose the best trailer's YouTube key from TMDB's videos list, or None.
+
+    Each entry looks like:
+      {"key": "abc123", "site": "YouTube", "type": "Trailer",
+       "official": true, "published_at": "2011-06-29T..."}
+    We only ever return a YouTube key, because the frontend builds a
+    youtube.com/watch?v=<key> link from it; a non-YouTube video is unusable here.
+
+    Ranking (best first): a real Trailer beats a Teaser; an official video beats a
+    fan upload; the newest published wins the final tie. Clips, featurettes and
+    the like never qualify -- a couple wants a trailer, not a two-minute clip.
+    """
+    type_rank = {"Trailer": 2, "Teaser": 1}
+    candidates = [
+        v for v in videos
+        if v.get("site") == "YouTube" and v.get("type") in type_rank
+    ]
+    if not candidates:
+        return None
+    best = max(
+        candidates,
+        key=lambda v: (
+            type_rank[v["type"]],
+            1 if v.get("official") else 0,
+            v.get("published_at") or "",
+        ),
+    )
+    return best["key"]

@@ -15,7 +15,7 @@ _PAGES = {("en", 1): [
     discover_result(102, (53,), 6.5),
 ]}
 _DETAILS = {
-    101: {"tmdb_id": 101, "runtime": 118, "keywords": [
+    101: {"tmdb_id": 101, "runtime": 118, "trailer_key": "dQw4w9WgXcQ", "keywords": [
         {"id": 9, "name": "heist"}, {"id": 7, "name": "revenge"}]},
 }
 
@@ -49,6 +49,7 @@ def test_detail_fetched_once_then_cached(make_api):
         {"id": 7, "name": "revenge"},
         {"id": 9, "name": "heist"},
     ]
+    assert body["trailer_key"] == "dQw4w9WgXcQ"  # cached from the detail fetch
     assert fake.detail_calls == [101]
 
     second = client.get(f"/sessions/{sid}/films/101")

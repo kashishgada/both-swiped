@@ -177,6 +177,9 @@ class FilmDetail(BaseModel):
     vote_count: int
     runtime: int | None
     keywords: list[KeywordOption]
+    # YouTube video key for a trailer, or null if TMDB has none. The UI builds a
+    # youtube.com/watch?v=<key> link only when this is present.
+    trailer_key: str | None = None
 
 
 class SwipeCreate(BaseModel):

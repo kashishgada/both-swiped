@@ -62,23 +62,30 @@ def test_discover_joins_genres_with_or_not_and(monkeypatch):
 
 # --- detail fetch -----------------------------------------------------------
 
-def test_detail_returns_runtime_and_keywords_with_ids(monkeypatch):
+def test_detail_returns_runtime_keywords_and_trailer(monkeypatch):
     body = {
         "id": 671,
         "runtime": 152,
         "keywords": {"keywords": [{"id": 1, "name": "magic"}, {"id": 2, "name": "witch"}]},
+        "videos": {"results": [
+            {"key": "teaser1", "site": "YouTube", "type": "Teaser", "official": True},
+            {"key": "trailer1", "site": "YouTube", "type": "Trailer", "official": True},
+        ]},
     }
-    monkeypatch.setattr("app.tmdb.httpx.get", _FakeGet(_response(200, body)))
+    fake = _FakeGet(_response(200, body))
+    monkeypatch.setattr("app.tmdb.httpx.get", fake)
 
     result = TMDBClient().detail(671)
 
-    # id + name per keyword: the id caches the movie_keywords link, the name is
-    # what the frontend displays.
+    # id + name per keyword; the Trailer wins over the Teaser for trailer_key.
     assert result == {
         "tmdb_id": 671,
         "runtime": 152,
         "keywords": [{"id": 1, "name": "magic"}, {"id": 2, "name": "witch"}],
+        "trailer_key": "trailer1",
     }
+    # keywords AND videos come back in the one request (SPEC 5: no extra calls).
+    assert fake.calls[0]["params"]["append_to_response"] == "keywords,videos"
 
 
 def test_genres_returns_id_name_list(monkeypatch):

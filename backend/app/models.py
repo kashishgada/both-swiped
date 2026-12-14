@@ -100,8 +100,10 @@ class Movie(Base):
     poster_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     vote_average: Mapped[float] = mapped_column(Float, nullable=False)
     vote_count: Mapped[int] = mapped_column(Integer, nullable=False)
-    # runtime + detail_fetched_at stay NULL until the lazy detail fetch fills them.
+    # runtime + trailer_key + detail_fetched_at stay NULL until the lazy detail
+    # fetch fills them. trailer_key is a YouTube video key (or NULL if none).
     runtime: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    trailer_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     detail_fetched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     fetched_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 

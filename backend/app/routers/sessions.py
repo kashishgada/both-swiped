@@ -362,6 +362,7 @@ def get_film(
             ) from exc
 
         movie.runtime = detail["runtime"]
+        movie.trailer_key = detail["trailer_key"]
         movie.detail_fetched_at = datetime.now()
 
         # Upsert the keyword vocabulary, then the movie<->keyword links. Flush the
@@ -386,4 +387,5 @@ def get_film(
         vote_count=movie.vote_count,
         runtime=movie.runtime,
         keywords=_keywords(db, tmdb_id),
+        trailer_key=movie.trailer_key,
     )
