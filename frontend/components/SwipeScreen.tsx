@@ -17,9 +17,15 @@ import type { DeckFilm, FilmDetail, SwipeDecision } from "@/lib/types";
 import { SwipeCard } from "@/components/SwipeCard";
 import { FilmDetailSheet } from "@/components/FilmDetailSheet";
 import { PosterImage } from "@/components/PosterImage";
+import { posterUrl } from "@/lib/tmdb";
 
 /* How many upcoming films to prefetch detail for (SPEC section 5: 3 ahead). */
 const PREFETCH_AHEAD = 3;
+
+/* The deck is revealed in chunks: swipe this many, then a "Load more" button
+   unlocks the next batch (already downloaded, so no network). Purely a pacing
+   choice so a large deck doesn't feel endless. */
+const REVEAL_CHUNK = 45;
 
 export function SwipeScreen() {
   const params = useParams<{ sessionId: string }>();
@@ -51,6 +57,13 @@ export function SwipeScreen() {
   const [index, setIndex] = useState(() =>
     loadProgress(sessionId, identity?.userId ?? null),
   );
+  // How many cards are currently unlocked. Rounds up to the chunk that contains
+  // the resumed index, so coming back mid-deck keeps the same "Load more" rhythm
+  // (and re-shows the button if you left off exactly at a boundary).
+  const [visibleCount, setVisibleCount] = useState(() => {
+    const start = loadProgress(sessionId, identity?.userId ?? null);
+    return Math.max(REVEAL_CHUNK, Math.ceil(start / REVEAL_CHUNK) * REVEAL_CHUNK);
+  });
   const [error, setError] = useState<string | null>(null);
 
   // Lazy film detail (runtime + keywords), cached by tmdb_id as we prefetch.
@@ -120,6 +133,20 @@ export function SwipeScreen() {
     }
   }, [films, index, sessionId]);
 
+  /* Warm the next few posters in the browser's image cache so a card's artwork
+     is already downloaded by the time it reaches the top. Without this, a fast
+     swipe shows a blank card for a second while the w500 poster loads. */
+  useEffect(() => {
+    if (!films) return;
+    for (const film of films.slice(index, index + PREFETCH_AHEAD + 1)) {
+      const url = posterUrl(film.poster_path, "w500");
+      if (url) {
+        const img = new Image();
+        img.src = url; // fire-and-forget: browser caches it for the real <img>
+      }
+    }
+  }, [films, index]);
+
   const recordDecision = useCallback(
     async (film: DeckFilm, decision: SwipeDecision) => {
       if (!identity) return;
@@ -157,14 +184,24 @@ export function SwipeScreen() {
     setTrigger({ decision, nonce: Date.now() });
   }
 
-  const top = films && index < films.length ? films[index] : null;
-  const peek = films && index + 1 < films.length ? films[index + 1] : null;
+  // `cap` is the last unlocked card (visibleCount, clamped to the real deck).
+  // Once the deck has loaded there are three outcomes: show the card at `index`,
+  // offer "Load more" at a chunk boundary, or the deck is genuinely finished.
+  const cap = films ? Math.min(visibleCount, films.length) : 0;
+  const top = films && index < cap ? films[index] : null;
+  const peek = films && index + 1 < cap ? films[index + 1] : null;
+  const atGate = films !== null && index >= cap && index < films.length;
+  const exhausted = films !== null && index >= films.length;
 
-  const progressLabel = useMemo(() => {
-    if (!films) return "";
-    if (films.length === 0) return "No films";
-    return `${Math.min(index + 1, films.length)} / ${films.length}`;
-  }, [films, index]);
+  function revealMore() {
+    setVisibleCount((v) => v + REVEAL_CHUNK);
+  }
+
+  const progressLabel = films
+    ? films.length === 0
+      ? "No films"
+      : `${Math.min(index + 1, cap)} / ${cap}`
+    : "";
 
   /* ---- States ------------------------------------------------------------ */
   if (!identity) {
@@ -274,7 +311,26 @@ export function SwipeScreen() {
             </button>
           </div>
         </>
-      ) : (
+      ) : atGate ? (
+        /* Chunk boundary: reveal the next batch (already downloaded). */
+        <Centered>
+          <div className="text-5xl">🎬</div>
+          <p className="text-center text-xl font-extrabold">{cap} films so far</p>
+          <p className="text-center text-ink-soft">
+            Not feeling these? Keep going, or check your matches.
+          </p>
+          <button
+            type="button"
+            onClick={revealMore}
+            className="rounded-full bg-rose px-8 py-4 text-lg font-extrabold text-white shadow-lg shadow-rose/30 active:scale-95"
+          >
+            Load {Math.min(REVEAL_CHUNK, films.length - cap)} more
+          </button>
+          <Link href={matchesHref} className="text-sm font-semibold text-ink-soft underline">
+            See our matches ♥
+          </Link>
+        </Centered>
+      ) : exhausted ? (
         /* Deck exhausted. */
         <Centered>
           <div className="text-5xl">🍿</div>
@@ -290,8 +346,13 @@ export function SwipeScreen() {
           >
             See our matches ♥
           </Link>
+          {/* Escape hatch: a short/empty deck shouldn't trap you here with no
+              way to try different filters. */}
+          <Link href="/" className="text-sm font-semibold text-ink-soft underline">
+            Start a new pick with different filters
+          </Link>
         </Centered>
-      )}
+      ) : null}
 
       {error && top && (
         <p className="pb-2 text-center text-xs text-rose-deep">{error}</p>

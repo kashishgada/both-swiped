@@ -135,7 +135,12 @@ export function MatchesScreen() {
             film, it lands here.
           </p>
           <Link href={swipeHref} className="font-bold text-rose underline">
-            Start swiping
+            Keep swiping
+          </Link>
+          {/* Escape hatch: if the deck is finished with no matches, "keep
+              swiping" just loops back here, so offer a way to start over. */}
+          <Link href="/" className="text-sm font-semibold text-ink-soft underline">
+            Start a new pick with different filters
           </Link>
         </Centered>
       ) : (
