@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { animate, motion, useMotionValue, useTransform } from "motion/react";
 import type { DeckFilm, FilmDetail, SwipeDecision } from "@/lib/types";
 import { PosterImage } from "@/components/PosterImage";
@@ -44,13 +44,20 @@ export function SwipeCard({
   const likeOpacity = useTransform(x, [20, 120], [0, 1]);
   const passOpacity = useTransform(x, [-120, -20], [1, 0]);
 
+  // Suppress the "open details" click that can trail a drag. A swipe may still
+  // emit a click on release, so we record when a drag last happened and ignore
+  // any click within a moment of it — only a genuine tap opens the sheet.
+  const draggedAt = useRef(0);
+
   function exitTo(decision: SwipeDecision) {
     const target = decision === "like" ? FLY_OUT_PX : -FLY_OUT_PX;
+    // A fixed-duration tween, not a spring: the card leaves on a predictable
+    // schedule and onComplete (which unmounts it) fires right after. A spring
+    // only "completes" once it settles, which left the card lingering off-screen.
     animate(x, target, {
-      type: "spring",
-      stiffness: 300,
-      damping: 30,
-      // Report the decision once the card has left the screen.
+      type: "tween",
+      duration: 0.28,
+      ease: "easeIn",
       onComplete: () => onDecision(decision),
     });
   }
@@ -71,16 +78,23 @@ export function SwipeCard({
       drag={interactive ? "x" : false}
       dragSnapToOrigin
       dragElastic={0.6}
+      onDragStart={() => {
+        draggedAt.current = Date.now();
+      }}
       onDragEnd={(_, info) => {
+        draggedAt.current = Date.now(); // so the trailing click is ignored below
         const past = Math.abs(info.offset.x) > SWIPE_COMMIT_PX;
         const fast = Math.abs(info.velocity.x) > SWIPE_COMMIT_VELOCITY;
         if (past || fast) exitTo(info.offset.x > 0 ? "like" : "pass");
         // Otherwise dragSnapToOrigin springs the card back to center.
       }}
-      // A tap that isn't a drag (motion cancels onTap once a drag starts) opens
-      // the detail sheet. Only the interactive top card responds.
-      onTap={() => {
-        if (interactive) onOpenDetail?.();
+      // Open details on a genuine tap. We open on click (so there is no second,
+      // trailing click to immediately dismiss the sheet) and skip it when a drag
+      // just happened.
+      onClick={() => {
+        if (!interactive) return;
+        if (Date.now() - draggedAt.current < 250) return;
+        onOpenDetail?.();
       }}
     >
       <PosterImage
