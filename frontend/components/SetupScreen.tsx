@@ -9,9 +9,10 @@ import {
   createSession,
   getGenres,
   getLanguages,
+  searchKeywords,
 } from "@/lib/api";
 import { buildShareLink, saveIdentity } from "@/lib/session";
-import type { GenreOption, LanguageOption } from "@/lib/types";
+import type { GenreOption, KeywordOption, LanguageOption } from "@/lib/types";
 import { MultiSelectChips } from "@/components/MultiSelectChips";
 
 /*
@@ -47,6 +48,8 @@ export function SetupScreen() {
   const [partnerName, setPartnerName] = useState("");
   const [pickedLangs, setPickedLangs] = useState<Set<string>>(new Set(["en"]));
   const [pickedGenres, setPickedGenres] = useState<Set<number>>(new Set());
+  // Keywords keep their names (not just ids) so the chips can show a label.
+  const [pickedKeywords, setPickedKeywords] = useState<KeywordOption[]>([]);
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -75,9 +78,10 @@ export function SetupScreen() {
       hostName.trim().length > 0 &&
       partnerName.trim().length > 0 &&
       pickedLangs.size > 0 &&
-      pickedGenres.size > 0 &&
+      // Genres OR keywords: the broadened filter rule (backend enforces it too).
+      (pickedGenres.size > 0 || pickedKeywords.length > 0) &&
       !submitting,
-    [hostName, partnerName, pickedLangs, pickedGenres, submitting],
+    [hostName, partnerName, pickedLangs, pickedGenres, pickedKeywords, submitting],
   );
 
   function toggle<Id extends string | number>(
@@ -108,6 +112,7 @@ export function SetupScreen() {
         [host.id, partner.id],
         [...pickedLangs],
         [...pickedGenres],
+        pickedKeywords.map((k) => k.id),
       );
 
       // Persist the host's identity so a refresh keeps them in the session.
@@ -246,6 +251,25 @@ export function SetupScreen() {
             />
           </section>
 
+          <section className="flex flex-col gap-3">
+            <SectionLabel>Keywords</SectionLabel>
+            <p className="-mt-1 text-xs text-ink-soft">
+              Narrow it down by theme (zombie, heist, time travel). Pick at least
+              one genre or keyword.
+            </p>
+            <KeywordPicker
+              selected={pickedKeywords}
+              onAdd={(k) =>
+                setPickedKeywords((prev) =>
+                  prev.some((p) => p.id === k.id) ? prev : [...prev, k],
+                )
+              }
+              onRemove={(id) =>
+                setPickedKeywords((prev) => prev.filter((p) => p.id !== id))
+              }
+            />
+          </section>
+
           {formError && (
             <p className="rounded-2xl bg-rose/10 px-4 py-3 text-center text-sm text-rose-deep">
               {formError}
@@ -288,6 +312,104 @@ function Field({
         className="rounded-2xl border border-ink/15 bg-surface/80 px-4 py-3 text-lg outline-none focus:border-rose"
       />
     </label>
+  );
+}
+
+/* Type-ahead keyword search with removable selected chips. Debounced so a fast
+   typist doesn't fire a request per keystroke; results that are already picked
+   are filtered out of the suggestions. */
+function KeywordPicker({
+  selected,
+  onAdd,
+  onRemove,
+}: {
+  selected: KeywordOption[];
+  onAdd: (k: KeywordOption) => void;
+  onRemove: (id: number) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<KeywordOption[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  // Only the debounced fetch lives in the effect; it updates state inside the
+  // timer callback (never synchronously), so it can't cascade renders. The
+  // blank-query reset happens in the input handler below, where it belongs.
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) return;
+    const timer = setTimeout(() => {
+      searchKeywords(q)
+        .then(setResults)
+        .catch(() => setResults([]))
+        .finally(() => setSearching(false));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const trimmed = query.trim();
+  const pickedIds = new Set(selected.map((k) => k.id));
+  // Gate on the live query so a stale in-flight result never flashes once cleared.
+  const suggestions = trimmed
+    ? results.filter((r) => !pickedIds.has(r.id)).slice(0, 8)
+    : [];
+
+  return (
+    <div className="flex flex-col gap-2">
+      <input
+        value={query}
+        onChange={(e) => {
+          const v = e.target.value;
+          setQuery(v);
+          if (v.trim()) setSearching(true);
+          else {
+            setResults([]);
+            setSearching(false);
+          }
+        }}
+        placeholder="Search keywords…"
+        autoCapitalize="none"
+        className="rounded-2xl border border-ink/15 bg-surface/80 px-4 py-3 text-base outline-none focus:border-rose"
+      />
+
+      {query.trim() && (
+        <div className="flex flex-wrap gap-2">
+          {searching && <span className="text-sm text-ink-soft">Searching…</span>}
+          {!searching && suggestions.length === 0 && (
+            <span className="text-sm text-ink-soft">No matches.</span>
+          )}
+          {suggestions.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              onClick={() => {
+                onAdd(r);
+                setQuery("");
+                setResults([]);
+                setSearching(false);
+              }}
+              className="rounded-full border border-rose/40 bg-surface px-3 py-1.5 text-sm font-medium text-rose-deep active:scale-95"
+            >
+              + {r.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {selected.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {selected.map((k) => (
+            <button
+              key={k.id}
+              type="button"
+              onClick={() => onRemove(k.id)}
+              className="rounded-full bg-rose px-3 py-1.5 text-sm font-semibold text-white active:scale-95"
+            >
+              {k.name} ✕
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

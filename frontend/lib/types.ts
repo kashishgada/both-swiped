@@ -19,6 +19,24 @@ export type GenreOption = {
   name: string;
 };
 
+/* One keyword match from GET /keywords/search (and a film's detail keywords). */
+export type KeywordOption = {
+  id: number;
+  name: string;
+};
+
+/* A film in the non-destructive "browse by keyword" list (GET /keywords/{id}/films). */
+export type KeywordFilm = {
+  tmdb_id: number;
+  title: string;
+  original_language: string;
+  release_date: string | null;
+  overview: string;
+  poster_path: string | null;
+  vote_average: number;
+  vote_count: number;
+};
+
 /* One film as served inside a deck (GET /sessions/{id}/deck). */
 export type DeckFilm = {
   position: number;
@@ -54,7 +72,8 @@ export type FilmDetail = {
   vote_average: number;
   vote_count: number;
   runtime: number | null;
-  keywords: string[];
+  /* {id, name} pairs: the id lets the UI browse related films by keyword (#4). */
+  keywords: KeywordOption[];
   /* YouTube video key for a trailer, or null if TMDB has none. Optional here
      until the backend starts returning it (see detail endpoint). */
   trailer_key?: string | null;

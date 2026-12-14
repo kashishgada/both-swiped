@@ -11,6 +11,8 @@ import type {
   DeckResponse,
   FilmDetail,
   GenreOption,
+  KeywordFilm,
+  KeywordOption,
   LanguageOption,
   MatchesResponse,
   SessionResponse,
@@ -63,6 +65,16 @@ export function getGenres(): Promise<GenreOption[]> {
   return request<GenreOption[]>("/genres");
 }
 
+/* Type-ahead keyword search for the setup picker (e.g. "zombie"). */
+export function searchKeywords(query: string): Promise<KeywordOption[]> {
+  return request<KeywordOption[]>(`/keywords/search?q=${encodeURIComponent(query)}`);
+}
+
+/* Films tagged with a keyword, for the non-destructive browse view (#4). */
+export function getKeywordFilms(keywordId: number): Promise<KeywordFilm[]> {
+  return request<KeywordFilm[]>(`/keywords/${keywordId}/films`);
+}
+
 /* --- Users & sessions ----------------------------------------------------- */
 
 export function createOrGetUser(name: string): Promise<User> {
@@ -76,6 +88,7 @@ export function createSession(
   userIds: [number, number],
   languages: string[],
   genreIds: number[],
+  keywordIds: number[] = [],
 ): Promise<SessionResponse> {
   return request<SessionResponse>("/sessions", {
     method: "POST",
@@ -83,6 +96,7 @@ export function createSession(
       user_ids: userIds,
       languages,
       genre_ids: genreIds,
+      keyword_ids: keywordIds,
     }),
   });
 }

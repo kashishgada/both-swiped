@@ -145,10 +145,10 @@ export function SwipeCard({
           <div className="flex flex-wrap gap-1.5 pt-1">
             {detail.keywords.slice(0, 3).map((kw) => (
               <span
-                key={kw}
+                key={kw.id}
                 className="rounded-full bg-white/20 px-2 py-0.5 text-xs"
               >
-                {kw}
+                {kw.name}
               </span>
             ))}
           </div>
