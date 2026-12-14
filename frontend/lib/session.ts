@@ -58,7 +58,14 @@ export function saveProgress(
   index: number,
 ): void {
   if (typeof window === "undefined") return;
-  localStorage.setItem(progressKey(sessionId, userId), String(index));
+  // One-way: you only ever swipe forward, so progress must only ever increase.
+  // This stops a stray early value (e.g. a 0 saved during a split-second load
+  // before identity resolves) from clobbering your real place and sending you
+  // back to re-swipe cards you've already decided on.
+  const key = progressKey(sessionId, userId);
+  const stored = Number.parseInt(localStorage.getItem(key) ?? "", 10);
+  const furthest = Number.isFinite(stored) ? Math.max(stored, index) : index;
+  localStorage.setItem(key, String(furthest));
 }
 
 export function loadProgress(sessionId: number, userId: number | null): number {

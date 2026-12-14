@@ -93,6 +93,7 @@ export function SwipeScreen() {
     if (identity) saveIdentity(identity);
   }, [identity]);
 
+
   /* Remember how far through the deck this phone is. Writing on every index
      change means a trip to the matches screen and back resumes at the same
      card. */
@@ -100,11 +101,25 @@ export function SwipeScreen() {
     if (identity) saveProgress(sessionId, identity.userId, index);
   }, [identity, sessionId, index]);
 
-  /* Load the frozen deck for this session. */
+  /* Load the frozen deck for this session, then snap to the furthest card this
+     phone has reached. The index/visibleCount state initialise from saved
+     progress, but if identity wasn't resolved on first render they default to 0;
+     doing the snap here (once the deck lands, identity known) corrects that so a
+     brief load can't strand you back on already-swiped cards. saveProgress is
+     one-way, so the stored value is always the furthest card reached. */
   useEffect(() => {
     if (!identity) return;
     getDeck(sessionId)
-      .then((res) => setFilms(res.deck))
+      .then((res) => {
+        setFilms(res.deck);
+        const saved = loadProgress(sessionId, identity.userId);
+        if (saved > 0) {
+          setIndex((i) => Math.max(i, saved));
+          setVisibleCount((v) =>
+            Math.max(v, Math.ceil(saved / REVEAL_CHUNK) * REVEAL_CHUNK),
+          );
+        }
+      })
       .catch((err) =>
         setError(
           err instanceof ApiError ? err.message : "Could not load the deck.",
