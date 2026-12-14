@@ -72,9 +72,10 @@ class _FakeTMDB:
         self._pages = pages
         self.calls: list[dict] = []
 
-    def discover(self, *, language, genre_ids, vote_count_gte, page, release_date_lte=None):
+    def discover(self, *, language, genre_ids, vote_count_gte, page, release_date_lte=None, keyword_ids=None):
         self.calls.append(
             {"language": language, "genre_ids": list(genre_ids),
+             "keyword_ids": list(keyword_ids or []),
              "vote_count_gte": vote_count_gte, "page": page}
         )
         return {"results": self._pages.get((language, page), [])}
@@ -143,6 +144,21 @@ def test_fetches_configured_pages_per_language(db):
     for call in client.calls:
         pages_per_lang.setdefault(call["language"], []).append(call["page"])
     assert pages_per_lang == {"en": expected, "ko": expected}
+
+
+def test_keyword_ids_passed_to_discover(db):
+    """Selected keyword ids are forwarded to every discover call so the deck is
+    narrowed by keyword, not just genre."""
+    _make_session(db)
+    client = _FakeTMDB({})
+
+    deck.build_deck(
+        db, session_id=1, languages=["en"], genre_ids=_SELECTED,
+        keyword_ids=[12377], client=client, now=_NOW,
+    )
+
+    assert client.calls  # discover was actually called
+    assert all(call["keyword_ids"] == [12377] for call in client.calls)
 
 
 def test_candidates_pooled_and_deduped_across_languages(db):

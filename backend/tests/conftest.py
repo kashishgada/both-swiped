@@ -44,17 +44,25 @@ class FakeTMDB:
     can prove detail is fetched lazily (and NOT at session creation).
     """
 
-    def __init__(self, pages=None, details=None, genres=None):
+    def __init__(self, pages=None, details=None, genres=None, keywords=None, keyword_films=None):
         self._pages = pages or {}
         self._details = details or {}
         self._genres = genres or []
+        self._keywords = keywords or []           # results returned by search_keywords
+        self._keyword_films = keyword_films or {}  # keyword_id -> discover results
         self.detail_calls: list[int] = []
 
-    def discover(self, *, language, genre_ids, vote_count_gte, page, release_date_lte=None):
+    def discover(self, *, language, genre_ids, vote_count_gte, page, release_date_lte=None, keyword_ids=None):
         return {"results": self._pages.get((language, page), [])}
 
     def genres(self) -> list[dict]:
         return list(self._genres)
+
+    def search_keywords(self, query: str) -> list[dict]:
+        return list(self._keywords)
+
+    def films_by_keyword(self, keyword_id: int, page: int = 1) -> list[dict]:
+        return list(self._keyword_films.get(keyword_id, []))
 
     def detail(self, tmdb_id: int) -> dict:
         from app.tmdb import TMDBNotFound

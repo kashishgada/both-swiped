@@ -127,6 +127,7 @@ class TMDBClient:
         vote_count_gte: int,
         page: int = 1,
         release_date_lte: str | None = None,
+        keyword_ids: list[int] | None = None,
     ) -> dict:
         """Run one /discover/movie query for a SINGLE language.
 
@@ -140,9 +141,8 @@ class TMDBClient:
         vote_count_gte is the per-language floor. The caller passes it in so this
         client stays unaware of the floor table.
         """
-        params = {
+        params: dict[str, object] = {
             "with_original_language": language,
-            "with_genres": "|".join(str(g) for g in genre_ids),
             "primary_release_date.lte": release_date_lte or date.today().isoformat(),
             "with_release_type": "3|4",  # theatrical + digital
             "vote_count.gte": vote_count_gte,
@@ -151,6 +151,12 @@ class TMDBClient:
             "include_video": "false",
             "page": page,
         }
+        # Both filters join with "|" (OR) and are omitted when empty: a session
+        # can be built from genres, keywords, or both, so neither is always sent.
+        if genre_ids:
+            params["with_genres"] = "|".join(str(g) for g in genre_ids)
+        if keyword_ids:
+            params["with_keywords"] = "|".join(str(k) for k in keyword_ids)
         return self._get("/discover/movie", params)
 
     def genres(self) -> list[dict]:
@@ -162,6 +168,32 @@ class TMDBClient:
         """
         data = self._get("/genre/movie/list", {})
         return [{"id": g["id"], "name": g["name"]} for g in data["genres"]]
+
+    def search_keywords(self, query: str) -> list[dict]:
+        """Search TMDB's keyword vocabulary: [{"id", "name"}, ...].
+
+        Powers the setup keyword picker -- the user types "zombie" and we offer
+        the matching keyword ids that discover(keyword_ids=...) understands.
+        """
+        data = self._get("/search/keyword", {"query": query})
+        return [{"id": k["id"], "name": k["name"]} for k in data.get("results", [])]
+
+    def films_by_keyword(self, keyword_id: int, page: int = 1) -> list[dict]:
+        """Popular films tagged with one keyword, for the non-destructive
+        "browse related" view. No language/genre/vote-floor constraints: this is
+        an exploration peek, not a session deck, so it stays deliberately broad.
+        """
+        data = self._get(
+            "/discover/movie",
+            {
+                "with_keywords": str(keyword_id),
+                "sort_by": "popularity.desc",
+                "include_adult": "false",
+                "include_video": "false",
+                "page": page,
+            },
+        )
+        return data.get("results", [])
 
     def detail(self, tmdb_id: int) -> dict:
         """Fetch one film's detail: runtime and keywords in a SINGLE request.

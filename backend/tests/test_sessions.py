@@ -44,7 +44,7 @@ class _FakeTMDB:
     def __init__(self, pages: dict[tuple[str, int], list[dict]]):
         self._pages = pages
 
-    def discover(self, *, language, genre_ids, vote_count_gte, page, release_date_lte=None):
+    def discover(self, *, language, genre_ids, vote_count_gte, page, release_date_lte=None, keyword_ids=None):
         return {"results": self._pages.get((language, page), [])}
 
 

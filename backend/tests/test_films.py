@@ -44,7 +44,11 @@ def test_detail_fetched_once_then_cached(make_api):
     assert first.status_code == 200
     body = first.json()
     assert body["runtime"] == 118
-    assert body["keywords"] == ["revenge", "heist"]  # ordered by keyword id (7, 9)
+    # Ordered by keyword id (7, 9); now {id, name} so the UI can browse by id.
+    assert body["keywords"] == [
+        {"id": 7, "name": "revenge"},
+        {"id": 9, "name": "heist"},
+    ]
     assert fake.detail_calls == [101]
 
     second = client.get(f"/sessions/{sid}/films/101")

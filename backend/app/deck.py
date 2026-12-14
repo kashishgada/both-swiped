@@ -44,7 +44,10 @@ def _parse_release_date(value: str | None) -> date | None:
 
 
 def _fetch_candidates(
-    client: TMDBClient, languages: list[str], genre_ids: list[int]
+    client: TMDBClient,
+    languages: list[str],
+    genre_ids: list[int],
+    keyword_ids: list[int],
 ) -> dict[int, dict]:
     """Pull pages 1..3 of discover for every selected language and pool the
     results, deduplicated by tmdb_id (SPEC 6 steps 1-2).
@@ -64,6 +67,7 @@ def _fetch_candidates(
             data = client.discover(
                 language=language,
                 genre_ids=genre_ids,
+                keyword_ids=keyword_ids,
                 vote_count_gte=floor,
                 page=page,
             )
@@ -141,6 +145,7 @@ def build_deck(
     languages: list[str],
     genre_ids: list[int],
     client: TMDBClient,
+    keyword_ids: list[int] | None = None,
     now: datetime | None = None,
 ) -> list[int]:
     """Build and persist the frozen deck for an already-created session.
@@ -152,7 +157,7 @@ def build_deck(
     """
     now = now or datetime.now()
 
-    pooled = _fetch_candidates(client, languages, genre_ids)
+    pooled = _fetch_candidates(client, languages, genre_ids, keyword_ids or [])
 
     # Ensure every genre referenced across the whole pool exists first (one
     # batch), so the movie_genres FK is satisfiable when the films are upserted.

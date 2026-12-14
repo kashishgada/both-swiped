@@ -22,6 +22,7 @@ from ..schemas import (
     DeckFilm,
     DeckResponse,
     FilmDetail,
+    KeywordOption,
     MatchesResponse,
     MatchFilm,
     SessionCreate,
@@ -91,7 +92,11 @@ def create_session(
     # the frozen deck all commit together or not at all.
     session = models.Session(
         created_at=datetime.now(),
-        filters_json={"languages": payload.languages, "genres": payload.genre_ids},
+        filters_json={
+            "languages": payload.languages,
+            "genres": payload.genre_ids,
+            "keywords": payload.keyword_ids,
+        },
     )
     db.add(session)
     db.flush()  # assigns session.id, needed as the FK for users and deck rows
@@ -105,6 +110,7 @@ def create_session(
             session_id=session.id,
             languages=payload.languages,
             genre_ids=payload.genre_ids,
+            keyword_ids=payload.keyword_ids,
             client=client,
         )
     except TMDBUnavailable as exc:
@@ -292,20 +298,19 @@ def mark_watched(
     return WatchedResult(session_id=session_id, tmdb_id=tmdb_id, watched_at=now)
 
 
-def _keyword_names(db: OrmSession, tmdb_id: int) -> list[str]:
-    """The cached keyword names for a film, ordered by keyword id for a stable
-    response."""
-    return list(
-        db.scalars(
-            select(models.Keyword.name)
-            .join(
-                models.MovieKeyword,
-                models.MovieKeyword.keyword_id == models.Keyword.keyword_id,
-            )
-            .where(models.MovieKeyword.tmdb_id == tmdb_id)
-            .order_by(models.Keyword.keyword_id)
+def _keywords(db: OrmSession, tmdb_id: int) -> list[KeywordOption]:
+    """The cached keywords for a film as {id, name}, ordered by keyword id for a
+    stable response. The id is what lets the UI browse related films (#4)."""
+    rows = db.execute(
+        select(models.Keyword.keyword_id, models.Keyword.name)
+        .join(
+            models.MovieKeyword,
+            models.MovieKeyword.keyword_id == models.Keyword.keyword_id,
         )
-    )
+        .where(models.MovieKeyword.tmdb_id == tmdb_id)
+        .order_by(models.Keyword.keyword_id)
+    ).all()
+    return [KeywordOption(id=kid, name=name) for kid, name in rows]
 
 
 @router.get("/{session_id}/films/{tmdb_id}", response_model=FilmDetail)
@@ -380,5 +385,5 @@ def get_film(
         vote_average=movie.vote_average,
         vote_count=movie.vote_count,
         runtime=movie.runtime,
-        keywords=_keyword_names(db, tmdb_id),
+        keywords=_keywords(db, tmdb_id),
     )

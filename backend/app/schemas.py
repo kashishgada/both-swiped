@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 from .config import SUPPORTED_LANGUAGES
 
@@ -20,7 +20,11 @@ class SessionCreate(BaseModel):
 
     user_ids: list[int]
     languages: list[str]
-    genre_ids: list[int]
+    # Both filters are optional on their own; the model validator below requires
+    # at least one. genres come from the fixed TMDB list; keyword_ids come from
+    # the keyword search (e.g. "zombie"), letting niche picks find real results.
+    genre_ids: list[int] = []
+    keyword_ids: list[int] = []
 
     @field_validator("user_ids")
     @classmethod
@@ -46,13 +50,15 @@ class SessionCreate(BaseModel):
             raise ValueError(f"unsupported language codes: {unknown}")
         return value
 
-    @field_validator("genre_ids")
-    @classmethod
-    def non_empty_genres(cls, value: list[int]) -> list[int]:
-        # SPEC 9: empty genre_ids -> 422.
-        if not value:
-            raise ValueError("genre_ids must not be empty")
-        return value
+    @model_validator(mode="after")
+    def at_least_one_filter(self) -> "SessionCreate":
+        # SPEC 9, broadened: a session once required a genre; now it may be built
+        # from genres, keywords, or both -- but not neither, since discovery would
+        # have nothing to narrow on. Checked here (not in a field validator)
+        # because the rule spans two fields.
+        if not self.genre_ids and not self.keyword_ids:
+            raise ValueError("pick at least one genre or keyword")
+        return self
 
 
 class DeckFilm(BaseModel):
@@ -135,10 +141,31 @@ class GenreOption(BaseModel):
     name: str
 
 
+class KeywordOption(BaseModel):
+    """One TMDB keyword match for the setup keyword search, {id, name}."""
+
+    id: int
+    name: str
+
+
+class KeywordFilm(BaseModel):
+    """A film in the non-destructive "browse by keyword" list. A summary only --
+    not a deck entry, so it has no position and no lazy detail fetch."""
+
+    tmdb_id: int
+    title: str
+    original_language: str
+    release_date: date | None
+    overview: str
+    poster_path: str | None
+    vote_average: float
+    vote_count: int
+
+
 class FilmDetail(BaseModel):
     """Response of GET /sessions/{id}/films/{tmdb_id}: a deck film plus the lazily
-    fetched runtime and keyword names. runtime stays null if TMDB has no runtime
-    for the film; keywords is the list of keyword names."""
+    fetched runtime and keywords. runtime stays null if TMDB has no runtime for
+    the film; keywords are {id, name} so the UI can browse related films by id."""
 
     tmdb_id: int
     title: str
@@ -149,7 +176,7 @@ class FilmDetail(BaseModel):
     vote_average: float
     vote_count: int
     runtime: int | None
-    keywords: list[str]
+    keywords: list[KeywordOption]
 
 
 class SwipeCreate(BaseModel):
