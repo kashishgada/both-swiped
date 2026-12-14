@@ -128,17 +128,21 @@ def test_deck_is_identical_across_two_builds(db):
     assert first == second == _deck_ids(db, 1) == _deck_ids(db, 2)
 
 
-def test_fetches_three_pages_per_language(db):
-    """SPEC 6 step 1: pages 1, 2 and 3 are fetched for each selected language."""
+def test_fetches_configured_pages_per_language(db):
+    """Every page in deck._PAGES is fetched for each selected language. We fetch
+    deeper than the SPEC's original 3 pages so the deck has enough films to
+    reveal in chunks; asserting against _PAGES keeps this test tied to the
+    constant rather than a hard-coded page list."""
     _make_session(db)
     client = _FakeTMDB({})  # no results needed; we only inspect the calls
 
     deck.build_deck(db, session_id=1, languages=["en", "ko"], genre_ids=_SELECTED, client=client, now=_NOW)
 
+    expected = list(deck._PAGES)
     pages_per_lang = {}
     for call in client.calls:
         pages_per_lang.setdefault(call["language"], []).append(call["page"])
-    assert pages_per_lang == {"en": [1, 2, 3], "ko": [1, 2, 3]}
+    assert pages_per_lang == {"en": expected, "ko": expected}
 
 
 def test_candidates_pooled_and_deduped_across_languages(db):

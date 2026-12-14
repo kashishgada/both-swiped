@@ -14,9 +14,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-# SPEC 6 step 6: a deck holds at most 60 films, written to session_deck at
-# positions 0..59. Named here because both this module and the builder need it.
-DECK_SIZE = 60
+# Upper bound on a deck's size (positions 0..DECK_SIZE-1). SPEC 6 set this at 60;
+# we raise it so a session can hold several pages of results, which the UI then
+# reveals in chunks ("Load more") instead of dead-ending at 60. In practice the
+# real limiter is how many films discover returns (see _PAGES in deck.py), not
+# this cap -- it just stops a wildly popular filter set from storing thousands.
+DECK_SIZE = 150
 
 
 @dataclass(frozen=True)

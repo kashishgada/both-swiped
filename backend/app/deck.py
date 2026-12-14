@@ -25,10 +25,13 @@ from .config import VOTE_COUNT_FLOORS
 from .scoring import Candidate, rank_candidates
 from .tmdb import TMDBClient
 
-# SPEC 6 step 1: pages 1..3 of the discover query per language. TMDB sorts by
-# popularity, not by genre match, so page 1 alone never surfaces the films that
-# match every selected genre. Three pages is the SPEC's fixed depth.
-_PAGES = (1, 2, 3)
+# Discover pages fetched per language. SPEC 6 used pages 1..3; we fetch deeper so
+# the deck holds enough films to reveal in chunks ("Load more") rather than
+# stopping at ~60. TMDB sorts by popularity, not genre match, so more pages also
+# surface more films that match every selected genre. These are all fetched once,
+# at session creation -- the "Load more" button only reveals already-stored
+# films, so there is no per-click fetch and no extra endpoint.
+_PAGES = (1, 2, 3, 4, 5, 6)
 
 
 def _parse_release_date(value: str | None) -> date | None:
