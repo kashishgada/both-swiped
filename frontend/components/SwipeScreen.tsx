@@ -265,7 +265,9 @@ export function SwipeScreen() {
       </header>
 
       {top ? (
-        <>
+        /* Grow to fill the space under the header and centre the card + buttons
+           vertically, so the deck doesn't cling to the top of the screen. */
+        <div className="flex flex-1 flex-col justify-center gap-2 pb-4">
           {/* Card area, locked to a poster's 2:3 aspect ratio. */}
           <div className="relative mx-auto aspect-[2/3] w-full">
             {peek && (
@@ -292,7 +294,7 @@ export function SwipeScreen() {
           </div>
 
           {/* Big thumb-friendly buttons mirror the swipe gestures. */}
-          <div className="flex items-center justify-center gap-8 py-6">
+          <div className="flex items-center justify-center gap-8 pt-6">
             <button
               type="button"
               aria-label="Pass"
@@ -310,7 +312,7 @@ export function SwipeScreen() {
               ♥
             </button>
           </div>
-        </>
+        </div>
       ) : atGate ? (
         /* Chunk boundary: reveal the next batch (already downloaded). */
         <Centered>
