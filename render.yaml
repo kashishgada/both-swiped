@@ -1,0 +1,24 @@
+# Render Blueprint for the FastAPI backend (https://render.com).
+# Deploy: Render dashboard -> New -> Blueprint -> pick this repo. Set the two
+# secret env vars (DATABASE_URL, TMDB_API_TOKEN) in the dashboard; they are
+# marked sync:false so they are never read from this committed file.
+services:
+  - type: web
+    name: both-swiped-api
+    runtime: python
+    rootDir: backend
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    # Run migrations before serving so the schema is always current. On the free
+    # tier there is no pre-deploy hook, so this lives in the start command; it is
+    # a no-op when there is nothing new to apply.
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.1"
+      # Neon connection string, as postgresql+psycopg://...?sslmode=require
+      - key: DATABASE_URL
+        sync: false
+      # TMDB v4 bearer token
+      - key: TMDB_API_TOKEN
+        sync: false

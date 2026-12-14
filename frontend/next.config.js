@@ -13,13 +13,16 @@ const nextConfig = {
     },
   },
 
-  // In development, proxy the API to the FastAPI backend so there is no CORS
-  // and no hardcoded host in the frontend (CLAUDE.md hard rule 4).
+  // Proxy the API to the FastAPI backend so there is no CORS and no hardcoded
+  // host in the frontend (CLAUDE.md hard rule 4). The target is an env var:
+  // locally it defaults to the dev backend; in production (Vercel) BACKEND_URL
+  // points at the deployed API, e.g. https://both-swiped-api.onrender.com.
   async rewrites() {
+    const backend = process.env.BACKEND_URL || 'http://localhost:8000';
     return [
       {
         source: '/api/:path*',
-        destination: 'http://localhost:8000/:path*',
+        destination: `${backend}/:path*`,
       },
     ];
   },
