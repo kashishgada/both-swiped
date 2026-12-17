@@ -8,6 +8,7 @@ the deck it produced.
 
 from __future__ import annotations
 
+import random
 from datetime import datetime
 
 import pytest
@@ -16,6 +17,7 @@ from sqlalchemy.orm import Session as OrmSession
 
 from app import deck, models, tmdb
 from app.db import Base
+from app.scoring import Candidate
 
 _NOW = datetime(2026, 1, 1, 12, 0, 0)
 
@@ -68,8 +70,9 @@ class _FakeTMDB:
     place different results on different pages; records each call for assertions.
     """
 
-    def __init__(self, pages: dict[tuple[str, int], list[dict]]):
+    def __init__(self, pages: dict[tuple[str, int], list[dict]], total_pages: int = 1):
         self._pages = pages
+        self._total_pages = total_pages
         self.calls: list[dict] = []
 
     def discover(self, *, language, genre_ids, vote_count_gte, page, release_date_lte=None, keyword_ids=None):
@@ -78,7 +81,10 @@ class _FakeTMDB:
              "keyword_ids": list(keyword_ids or []),
              "vote_count_gte": vote_count_gte, "page": page}
         )
-        return {"results": self._pages.get((language, page), [])}
+        return {
+            "results": self._pages.get((language, page), []),
+            "total_pages": self._total_pages,
+        }
 
 
 def _deck_ids(db, session_id: int = 1) -> list[int]:
@@ -129,21 +135,75 @@ def test_deck_is_identical_across_two_builds(db):
     assert first == second == _deck_ids(db, 1) == _deck_ids(db, 2)
 
 
-def test_fetches_configured_pages_per_language(db):
-    """Every page in deck._PAGES is fetched for each selected language. We fetch
-    deeper than the SPEC's original 3 pages so the deck has enough films to
-    reveal in chunks; asserting against _PAGES keeps this test tied to the
-    constant rather than a hard-coded page list."""
+def test_fetches_page_one_plus_a_random_spread(db):
+    """Per language we always fetch page 1 first, then a random spread of deeper
+    pages: PAGES_PER_LANG distinct pages in all, every one within 1..PAGE_CAP.
+    Fixed-page fetching was what made every deck identical; this proves the pull
+    now varies while still anchoring on page 1."""
     _make_session(db)
-    client = _FakeTMDB({})  # no results needed; we only inspect the calls
+    client = _FakeTMDB({}, total_pages=100)  # plenty of pages to choose from
 
-    deck.build_deck(db, session_id=1, languages=["en", "ko"], genre_ids=_SELECTED, client=client, now=_NOW)
+    deck.build_deck(
+        db, session_id=1, languages=["en", "ko"], genre_ids=_SELECTED,
+        client=client, now=_NOW, rng=random.Random(0),
+    )
 
-    expected = list(deck._PAGES)
-    pages_per_lang = {}
+    pages_per_lang: dict[str, list[int]] = {}
     for call in client.calls:
         pages_per_lang.setdefault(call["language"], []).append(call["page"])
-    assert pages_per_lang == {"en": expected, "ko": expected}
+
+    for lang in ("en", "ko"):
+        pages = pages_per_lang[lang]
+        assert pages[0] == 1                           # page 1 fetched first
+        assert len(pages) == deck.PAGES_PER_LANG       # 1 + (PAGES_PER_LANG-1)
+        assert len(set(pages)) == len(pages)           # no page fetched twice
+        assert all(1 <= p <= deck.PAGE_CAP for p in pages)
+
+
+def test_select_deck_keeps_a_small_pool_in_scoring_order():
+    """When the pool is no bigger than the deck there is nothing to sample, so
+    _select_deck returns it untouched -- which is why the small-pool API tests
+    stay deterministic."""
+    ranked = [Candidate(tmdb_id=i, genre_ids=(), vote_average=0.0) for i in range(5)]
+    assert deck._select_deck(ranked, random.Random(0), size=10) == ranked
+
+
+def test_select_deck_samples_a_varied_subset_when_pool_exceeds_size():
+    """A pool larger than the deck is sampled: exactly `size` distinct films, and
+    two different runs differ -- this is the fix for 'every deck is identical'."""
+    ranked = [Candidate(tmdb_id=i, genre_ids=(), vote_average=0.0) for i in range(50)]
+
+    a = deck._select_deck(ranked, random.Random(1), size=10)
+    b = deck._select_deck(ranked, random.Random(2), size=10)
+
+    assert len(a) == 10 and len({c.tmdb_id for c in a}) == 10
+    assert [c.tmdb_id for c in a] != [c.tmdb_id for c in b]
+
+
+def test_select_deck_is_reproducible_for_a_given_seed():
+    """Same seed -> same deck. Production passes no seed (fresh each session);
+    tests seed it so a built deck is assertable."""
+    ranked = [Candidate(tmdb_id=i, genre_ids=(), vote_average=0.0) for i in range(50)]
+
+    first = deck._select_deck(ranked, random.Random(7), size=10)
+    second = deck._select_deck(ranked, random.Random(7), size=10)
+
+    assert [c.tmdb_id for c in first] == [c.tmdb_id for c in second]
+
+
+def test_select_deck_favours_better_ranked_films():
+    """Over many seeds the top-ranked film is picked far more often than the
+    worst-ranked: the sample is biased to quality, not uniform. Deterministic
+    because each trial is seeded."""
+    ranked = [Candidate(tmdb_id=i, genre_ids=(), vote_average=0.0) for i in range(50)]
+
+    best = worst = 0
+    for seed in range(200):
+        picked = {c.tmdb_id for c in deck._select_deck(ranked, random.Random(seed), size=10)}
+        best += 0 in picked    # tmdb_id 0 is rank 0 (best)
+        worst += 49 in picked  # tmdb_id 49 is rank last (worst)
+
+    assert best > worst
 
 
 def test_keyword_ids_passed_to_discover(db):

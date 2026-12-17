@@ -17,8 +17,9 @@ from dataclasses import dataclass
 # Upper bound on a deck's size (positions 0..DECK_SIZE-1). SPEC 6 set this at 60;
 # we raise it so a session can hold several pages of results, which the UI then
 # reveals in chunks ("Load more") instead of dead-ending at 60. In practice the
-# real limiter is how many films discover returns (see _PAGES in deck.py), not
-# this cap -- it just stops a wildly popular filter set from storing thousands.
+# real limiter is how many films discover returns (see PAGES_PER_LANG in
+# deck.py), not this cap -- it just stops a wildly popular filter set from
+# storing thousands.
 DECK_SIZE = 150
 
 
@@ -50,15 +51,21 @@ def matched_genre_count(
 
 
 def rank_candidates(
-    candidates: Iterable[Candidate], selected_genre_ids: Iterable[int]
+    candidates: Iterable[Candidate],
+    selected_genre_ids: Iterable[int],
+    *,
+    limit: int | None = DECK_SIZE,
 ) -> list[Candidate]:
-    """Order candidates for the deck and truncate to DECK_SIZE (SPEC 6 steps 5-6).
+    """Order candidates by quality, truncated to `limit` (SPEC 6 steps 5-6).
 
-    The ordering must be FULLY deterministic so the frozen deck is identical on
-    every build: matched count DESC, then vote_average DESC, then tmdb_id ASC.
-    The tmdb_id tiebreak is non-negotiable -- SPEC 6 calls it out because without
-    it two films with equal match and equal rating order unpredictably and the
-    deck tests go flaky.
+    The ordering is FULLY deterministic: matched count DESC, then vote_average
+    DESC, then tmdb_id ASC. The tmdb_id tiebreak is non-negotiable -- SPEC 6
+    calls it out because without it two films with equal match and equal rating
+    order unpredictably and the tests go flaky.
+
+    `limit=None` returns the whole ordered pool. The deck builder uses that to
+    rank every candidate it fetched and then sample the final deck from the full
+    ordering (per-session variety lives there, not here -- this stays pure).
     """
     selected = set(selected_genre_ids)
 
@@ -71,4 +78,4 @@ def rank_candidates(
         return (-matched, -c.vote_average, c.tmdb_id)
 
     ordered = sorted(candidates, key=sort_key)
-    return ordered[:DECK_SIZE]
+    return ordered if limit is None else ordered[:limit]

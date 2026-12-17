@@ -11,10 +11,16 @@ regenerated (SPEC section 4). Rebuilding it per request is the headline bug of
 this whole project: the two users would be handed different films and could
 never match. So this module only ever WRITES session_deck; nothing reads a deck
 by rebuilding it.
+
+Because the deck is persisted once and both partners read those stored rows, the
+BUILD does not need to be deterministic -- only the stored result must be stable.
+That is what lets us add per-session variety here (random pages, then a sampled
+deck) without ever risking the two partners seeing different films.
 """
 
 from __future__ import annotations
 
+import random
 from datetime import date, datetime
 
 from sqlalchemy import select
@@ -22,16 +28,19 @@ from sqlalchemy.orm import Session as OrmSession
 
 from . import models
 from .config import VOTE_COUNT_FLOORS
-from .scoring import Candidate, rank_candidates
+from .scoring import DECK_SIZE, Candidate, rank_candidates
 from .tmdb import TMDBClient
 
-# Discover pages fetched per language. SPEC 6 used pages 1..3; we fetch deeper so
-# the deck holds enough films to reveal in chunks ("Load more") rather than
-# stopping at ~60. TMDB sorts by popularity, not genre match, so more pages also
-# surface more films that match every selected genre. These are all fetched once,
-# at session creation -- the "Load more" button only reveals already-stored
-# films, so there is no per-click fetch and no extra endpoint.
-_PAGES = (1, 2, 3, 4, 5, 6)
+# How many discover pages to pull per language, and how deep to range over.
+# TMDB sorts by popularity, so page 1 is always the same handful of blockbusters;
+# fetching a fixed 1..6 every time was exactly why every deck came out identical
+# (Avatar, LOTR, ...). Instead we always take page 1 (a quality floor) and then a
+# RANDOM spread of PAGES_PER_LANG-1 more pages within 2..PAGE_CAP, biased toward
+# the earlier, still-popular pages. That pool is comfortably larger than the deck
+# so _select_deck can sample a different-but-good subset per session. All fetched
+# once at creation; "Load more" only reveals already-stored films.
+PAGES_PER_LANG = 12
+PAGE_CAP = 25
 
 
 def _parse_release_date(value: str | None) -> date | None:
@@ -43,19 +52,58 @@ def _parse_release_date(value: str | None) -> date | None:
     return date.fromisoformat(value)
 
 
+def _weighted_sample(
+    items: list, weights: list[float], k: int, rng: random.Random
+) -> list:
+    """Weighted sampling without replacement (Efraimidis-Spirakis).
+
+    Each item gets a key = u ** (1 / weight) for a fresh uniform u in [0, 1); the
+    k items with the largest keys win. A larger weight pushes the key toward 1,
+    so heavier items are likelier chosen -- and since the keys are random, the
+    winning ORDER is randomized too, not just the membership. With k >= len the
+    result is every item, in that random (weight-biased) order.
+    """
+    keyed = sorted(
+        zip(items, weights),
+        key=lambda iw: rng.random() ** (1.0 / iw[1]),
+        reverse=True,
+    )
+    return [item for item, _ in keyed[:k]]
+
+
+def _choose_extra_pages(total_pages: int, rng: random.Random) -> list[int]:
+    """A random spread of pages 2..min(total_pages, PAGE_CAP), up to
+    PAGES_PER_LANG-1 of them, biased toward the earlier (more popular) pages.
+
+    Page 1 is fetched separately so it is never in here. Empty when the filter
+    has only a single page of results.
+    """
+    rest = list(range(2, min(total_pages, PAGE_CAP) + 1))
+    if not rest:
+        return []
+    weights = [1.0 / page for page in rest]
+    return sorted(_weighted_sample(rest, weights, PAGES_PER_LANG - 1, rng))
+
+
 def _fetch_candidates(
     client: TMDBClient,
     languages: list[str],
     genre_ids: list[int],
     keyword_ids: list[int],
+    rng: random.Random,
 ) -> dict[int, dict]:
-    """Pull pages 1..3 of discover for every selected language and pool the
-    results, deduplicated by tmdb_id (SPEC 6 steps 1-2).
+    """Pool discover results across every selected language, deduped by tmdb_id
+    (SPEC 6 steps 1-2).
 
     One discover call takes a SINGLE language (TMDB only accepts one
     with_original_language), so a multi-language selection fans out here. The
     per-language vote_count floor comes from config, keeping tmdb.py unaware of
     the floor table.
+
+    Page 1 is always fetched (a popular-film floor), then a random spread of
+    deeper pages, so the pool is larger and more varied than the eventual deck.
+    total_pages from the first response caps the range for a narrow filter that
+    simply has fewer pages.
 
     Returned as an id -> result dict: first occurrence of a film wins, which
     dedupes a film that shows up under more than one language or page.
@@ -63,7 +111,18 @@ def _fetch_candidates(
     pooled: dict[int, dict] = {}
     for language in languages:
         floor = VOTE_COUNT_FLOORS[language]
-        for page in _PAGES:
+        first = client.discover(
+            language=language,
+            genre_ids=genre_ids,
+            keyword_ids=keyword_ids,
+            vote_count_gte=floor,
+            page=1,
+        )
+        for result in first.get("results", []):
+            pooled.setdefault(result["id"], result)
+
+        total_pages = int(first.get("total_pages", 1) or 1)
+        for page in _choose_extra_pages(total_pages, rng):
             data = client.discover(
                 language=language,
                 genre_ids=genre_ids,
@@ -72,10 +131,28 @@ def _fetch_candidates(
                 page=page,
             )
             for result in data.get("results", []):
-                # setdefault keeps the first time we saw this id (highest page
-                # rank), so re-appearances under other languages are ignored.
+                # setdefault keeps the first time we saw this id, so a film that
+                # recurs under another language or page is ignored.
                 pooled.setdefault(result["id"], result)
     return pooled
+
+
+def _select_deck(
+    ranked: list[Candidate], rng: random.Random, *, size: int = DECK_SIZE
+) -> list[Candidate]:
+    """Choose the frozen deck from the quality-ranked pool.
+
+    When the pool is no larger than the deck there is nothing to vary -- the pool
+    IS the deck, left in scoring order. When it is larger, sample `size` films
+    weighted toward the better-ranked (weight = rank position), so each session
+    gets a different but still-good subset, in a varied order. All the randomness
+    lives here in the impure builder; scoring.py stays pure and deterministic.
+    """
+    ranked = list(ranked)
+    if len(ranked) <= size:
+        return ranked
+    weights = [float(len(ranked) - index) for index in range(len(ranked))]
+    return _weighted_sample(ranked, weights, size, rng)
 
 
 def _ensure_genres(db: OrmSession, genre_ids: set[int]) -> None:
@@ -147,6 +224,7 @@ def build_deck(
     client: TMDBClient,
     keyword_ids: list[int] | None = None,
     now: datetime | None = None,
+    rng: random.Random | None = None,
 ) -> list[int]:
     """Build and persist the frozen deck for an already-created session.
 
@@ -154,10 +232,14 @@ def build_deck(
     discover yielded nothing, which the API turns into a 201 + warning, SPEC 9).
     The caller owns the transaction; this flushes but does not commit, so the
     session row, its users, and the deck all land together or not at all.
+
+    `rng` is injectable so tests can seed it for a reproducible deck; production
+    passes nothing and gets a fresh source, i.e. a different deck per session.
     """
     now = now or datetime.now()
+    rng = rng or random.Random()
 
-    pooled = _fetch_candidates(client, languages, genre_ids, keyword_ids or [])
+    pooled = _fetch_candidates(client, languages, genre_ids, keyword_ids or [], rng)
 
     # Ensure every genre referenced across the whole pool exists first (one
     # batch), so the movie_genres FK is satisfiable when the films are upserted.
@@ -169,8 +251,9 @@ def build_deck(
     for result in pooled.values():
         _upsert_movie(db, result, now)
 
-    # Score + order with the pure ranker. genre_ids come straight from the
-    # discover response, so scoring never needs the persisted movie_genres rows.
+    # Score + order the WHOLE pool with the pure ranker (limit=None, no
+    # truncation). genre_ids come straight from the discover response, so scoring
+    # never needs the persisted movie_genres rows.
     candidates = [
         Candidate(
             tmdb_id=result["id"],
@@ -179,10 +262,14 @@ def build_deck(
         )
         for result in pooled.values()
     ]
-    ranked = rank_candidates(candidates, genre_ids)
+    ranked = rank_candidates(candidates, genre_ids, limit=None)
 
-    # Freeze the order: position 0..n-1 (rank_candidates already capped at 60).
-    for position, candidate in enumerate(ranked):
+    # Sample the frozen deck from the ranked pool: varied per session, still
+    # quality-biased, capped at DECK_SIZE.
+    deck = _select_deck(ranked, rng)
+
+    # Freeze the order: position 0..n-1.
+    for position, candidate in enumerate(deck):
         db.add(
             models.SessionDeck(
                 session_id=session_id,
@@ -192,4 +279,4 @@ def build_deck(
         )
     db.flush()
 
-    return [candidate.tmdb_id for candidate in ranked]
+    return [candidate.tmdb_id for candidate in deck]
