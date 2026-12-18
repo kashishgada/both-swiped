@@ -84,7 +84,7 @@ export function MatchesScreen() {
         <p className="text-center text-ink-soft">
           Open your personal link to view this session.
         </p>
-        <Link href="/" className="font-bold text-rose underline">
+        <Link href="/new" className="font-bold text-rose underline">
           Back to setup
         </Link>
       </Centered>
@@ -95,7 +95,7 @@ export function MatchesScreen() {
     return (
       <Centered>
         <p className="text-center text-rose-deep">{error}</p>
-        <Link href="/" className="font-bold text-rose underline">
+        <Link href="/new" className="font-bold text-rose underline">
           Back to setup
         </Link>
       </Centered>
@@ -139,7 +139,7 @@ export function MatchesScreen() {
           </Link>
           {/* Escape hatch: if the deck is finished with no matches, "keep
               swiping" just loops back here, so offer a way to start over. */}
-          <Link href="/" className="text-sm font-semibold text-ink-soft underline">
+          <Link href="/new" className="text-sm font-semibold text-ink-soft underline">
             Start a new pick with different filters
           </Link>
         </Centered>

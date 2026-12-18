@@ -225,7 +225,7 @@ export function SwipeScreen() {
         <p className="text-center text-ink-soft">
           Open your personal link to join this session.
         </p>
-        <Link href="/" className="font-bold text-rose underline">
+        <Link href="/new" className="font-bold text-rose underline">
           Back to setup
         </Link>
       </Centered>
@@ -236,7 +236,7 @@ export function SwipeScreen() {
     return (
       <Centered>
         <p className="text-center text-rose-deep">{error}</p>
-        <Link href="/" className="font-bold text-rose underline">
+        <Link href="/new" className="font-bold text-rose underline">
           Back to setup
         </Link>
       </Centered>
@@ -253,7 +253,7 @@ export function SwipeScreen() {
         <p className="text-center text-ink-soft">
           No films matched those filters. Try broadening your languages or genres.
         </p>
-        <Link href="/" className="font-bold text-rose underline">
+        <Link href="/new" className="font-bold text-rose underline">
           Change filters
         </Link>
       </Centered>
@@ -365,7 +365,7 @@ export function SwipeScreen() {
           </Link>
           {/* Escape hatch: a short/empty deck shouldn't trap you here with no
               way to try different filters. */}
-          <Link href="/" className="text-sm font-semibold text-ink-soft underline">
+          <Link href="/new" className="text-sm font-semibold text-ink-soft underline">
             Start a new pick with different filters
           </Link>
         </Centered>
