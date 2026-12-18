@@ -1,6 +1,6 @@
-import { SetupScreen } from "@/components/SetupScreen";
+import { LandingScreen } from "@/components/LandingScreen";
 
-/* Landing page: the host sets up the shared session here. */
+/* Public landing page. The setup flow lives at /new. */
 export default function Home() {
-  return <SetupScreen />;
+  return <LandingScreen />;
 }
